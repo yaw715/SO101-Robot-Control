@@ -1,0 +1,110 @@
+# SO101 Robot Control
+
+A robotics learning and control project based on the SO-101 robotic arm, Pinocchio and MuJoCo.
+
+This project aims to implement and study robot kinematics, trajectory planning, dynamics, motion control and advanced control algorithms through both simulation and real hardware experiments.
+
+## Project Goals
+
+### 1. Robot Kinematics
+- Forward Kinematics (FK)
+- Jacobian Matrix
+- Numerical Inverse Kinematics (Damped Least Squares)
+- Cartesian Motion Control
+
+### 2. Trajectory Planning
+- Cubic Polynomial Trajectory
+- Quintic Polynomial Trajectory
+- Trapezoidal Velocity Profile
+- S-Curve Trajectory Planning
+
+### 3. Motion Control
+- MoveJ
+- MoveL
+
+### 4. Robot Dynamics
+- Inverse Dynamics (RNEA)
+- Mass Matrix (CRBA)
+- Forward Dynamics (ABA)
+- Gravity Compensation Analysis
+- Servo Current and Load Feedback Analysis
+
+### 5. Advanced Control
+- Admittance Control
+- Impedance Control
+- Quadratic Programming (QP)
+- Model Predictive Control (MPC)
+
+## Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| Python | Main programming language |
+| Pinocchio | Robot kinematics and dynamics |
+| MuJoCo | Physics simulation |
+| NumPy / SciPy | Numerical computation |
+| Matplotlib | Visualization |
+| LeRobot / Feetech SDK | SO-101 hardware communication |
+| OSQP | Quadratic programming |
+| CasADi | Optimization and MPC |
+
+## Development Environment
+
+- OS: Windows 11
+- Python: 3.12
+- Environment Manager: Miniconda
+
+## Getting Started
+
+Create and activate the Conda environment:
+
+```bash
+conda create -n so101_robotics python=3.12 -y
+conda activate so101_robotics
+```
+
+Install Pinocchio and scientific computing dependencies:
+
+```bash
+conda config --env --add channels conda-forge
+conda config --env --set channel_priority strict
+
+conda install pinocchio=4.1.0 numpy scipy matplotlib pandas pytest ipykernel -y
+```
+
+Install MuJoCo:
+
+```bash
+python -m pip install mujoco
+```
+
+## Robot Models
+
+This project uses the official SO-101 model from:
+
+https://github.com/TheRobotStudio/SO-ARM100
+
+The required SO-101 simulation assets are located in:
+
+`Simulation/SO101`
+
+Download the upstream model repository separately into `third_party/SO-ARM100`.
+
+## Development Roadmap
+
+- [x] Initial development environment setup
+- [ ] Pinocchio model loading and verification
+- [ ] MuJoCo simulation setup
+- [ ] Forward and inverse kinematics
+- [ ] MoveJ and MoveL
+- [ ] Trajectory planning algorithms
+- [ ] Robot dynamics and gravity analysis
+- [ ] Admittance and impedance control
+- [ ] QP and MPC
+
+## Project Status
+
+Work in Progress.
+
+This repository is intended for robotics learning, algorithm implementation and experimental research. All algorithms will be developed and validated in simulation before deployment on physical hardware.
+

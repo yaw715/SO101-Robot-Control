@@ -1,0 +1,75 @@
+﻿# =========================
+# Python
+# =========================
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# =========================
+# Conda / Virtual Environment
+# =========================
+.venv/
+venv/
+env/
+ENV/
+
+# =========================
+# IDE
+# =========================
+.vscode/
+.idea/
+*.suo
+*.user
+
+# =========================
+# OS
+# =========================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# =========================
+# Environment variables / Secrets
+# =========================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets.yaml
+secrets.yml
+
+# =========================
+# Local hardware configuration
+# =========================
+config/local/
+config/*local*
+config/*private*
+config/*serial*
+config/*calibration*
+
+# =========================
+# Experiment data
+# =========================
+data/simulation/*
+!data/simulation/.gitkeep
+
+data/hardware/*
+!data/hardware/.gitkeep
+
+outputs/
+results/
+recordings/
+checkpoints/
+logs/
+*.log
+
+# =========================
+# Third-party upstream repository
+# =========================
+third_party/SO-ARM100/
