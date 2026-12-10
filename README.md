@@ -107,6 +107,20 @@ Download the upstream model repository separately into `third_party/SO-ARM100`.
 - [x] Joint velocity and acceleration constraints
 - [x] Joint jerk constraints
 
+## Dynamics and Control
+
+- [x] MuJoCo actuator configuration
+- [x] Position actuator control
+- [x] MoveJ trajectory tracking
+- [x] Joint tracking error analysis
+- [x] Mass matrix calculation
+- [x] Gravity calculation
+- [x] Nonlinear effects calculation
+- [x] Inverse dynamics
+- [x] Pinocchio-MuJoCo mass matrix comparison
+- [x] Pinocchio-MuJoCo gravity comparison
+- [x] Payload dynamics analysis
+
 ## Development Roadmap
 
 - [x] Development environment setup
@@ -120,7 +134,7 @@ Download the upstream model repository separately into `third_party/SO-ARM100`.
 - [x] S-curve trajectory planning
 - [x] MoveJ motion planning
 - [x] MoveL motion planning
-- [ ] MuJoCo actuator tracking
+- [x] MuJoCo actuator tracking
 - [ ] Robot dynamics and gravity compensation
 - [ ] Admittance control
 - [ ] Impedance control
