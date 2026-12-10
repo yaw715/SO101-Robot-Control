@@ -92,15 +92,23 @@ Download the upstream model repository separately into `third_party/SO-ARM100`.
 
 ## Development Roadmap
 
-- [x] Initial development environment setup
-- [ ] Pinocchio model loading and verification
-- [ ] MuJoCo simulation setup
-- [ ] Forward and inverse kinematics
-- [ ] MoveJ and MoveL
-- [ ] Trajectory planning algorithms
-- [ ] Robot dynamics and gravity analysis
-- [ ] Admittance and impedance control
-- [ ] QP and MPC
+- [x] Development environment setup
+- [x] Pinocchio robot model
+- [x] Forward kinematics
+- [x] Jacobian calculation
+- [x] Damped Least Squares IK
+- [x] Cubic polynomial trajectory
+- [x] Quintic polynomial trajectory
+- [x] Trapezoidal velocity planning
+- [x] S-curve trajectory planning
+- [x] MoveJ motion planning
+- [x] MoveL motion planning
+- [ ] MuJoCo actuator tracking
+- [ ] Robot dynamics and gravity compensation
+- [ ] Admittance control
+- [ ] Impedance control
+- [ ] QP optimization
+- [ ] MPC
 
 ## Project Status
 
