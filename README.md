@@ -90,6 +90,23 @@ The required SO-101 simulation assets are located in:
 
 Download the upstream model repository separately into `third_party/SO-ARM100`.
 
+## Inverse Kinematics
+
+- [x] Position-only IK
+- [x] Full-pose IK
+- [x] Damped Least Squares
+- [x] Joint limit handling
+- [x] Position and orientation error verification
+
+## Motion Planning
+
+- [x] MoveJ
+- [x] Position-constrained MoveL
+- [x] Full-pose MoveL
+- [x] Cartesian orientation interpolation
+- [x] Joint velocity and acceleration constraints
+- [x] Joint jerk constraints
+
 ## Development Roadmap
 
 - [x] Development environment setup

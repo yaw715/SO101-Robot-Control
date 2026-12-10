@@ -51,12 +51,12 @@ from so101.motion import (
 # 3. 选择运动模式
 # ==================================================
 
-COMMAND = "MoveL"
+COMMAND = "MoveL_POSE"
 
 # 可选：
 # COMMAND = "MoveJ"
 # COMMAND = "MoveL"
-
+# COMMAND = "MoveL_POSE"
 
 # ==================================================
 # 4. 创建轨迹
@@ -123,6 +123,46 @@ def create_trajectory(robot, planner):
             cartesian_acceleration_limit=0.10,
 
             cartesian_jerk_limit=1.0,
+
+            joint_velocity_limits=DEMO_VELOCITY_LIMITS,
+
+            joint_acceleration_limits=DEMO_ACCELERATION_LIMITS,
+
+            joint_jerk_limits=DEMO_JERK_LIMITS,
+
+        )
+
+    elif COMMAND == "MoveL_POSE":
+
+        q_start = np.deg2rad([
+            0,
+            -20,
+            40,
+            -20,
+            0,
+        ])
+
+        q_goal_hint = np.deg2rad([
+            5,
+            -22,
+            43,
+            -21,
+            3,
+        ])
+
+        target_pose = robot.forward_kinematics(
+            q_goal_hint
+        )
+
+        trajectory = planner.movel_pose(
+
+            q_start=q_start,
+
+            target_position=target_pose["position"],
+
+            target_rotation=target_pose["rotation"],
+
+            dt=0.01,
 
             joint_velocity_limits=DEMO_VELOCITY_LIMITS,
 

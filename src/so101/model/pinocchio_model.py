@@ -686,3 +686,541 @@ class SO101PinocchioModel:
             "error": float(final_error),
             "iterations": iteration,
         }
+
+    # ==================================================
+    # Full Pose Inverse Kinematics
+    # ==================================================
+
+    def inverse_kinematics_pose(
+        self,
+        target_position,
+        target_rotation,
+        q_init,
+        gripper_position=0.0,
+        max_iterations=300,
+        position_tolerance=1e-4,
+        orientation_tolerance=1e-3,
+        damping=0.02,
+        max_joint_step=0.10,
+        orientation_length_scale=0.05,
+    ):
+        """
+        完整位姿逆运动学。
+
+        同时约束：
+            1. 末端 XYZ 位置
+            2. 末端三维姿态
+
+        注意：
+            SO-101 本体只有 5 个自由度，
+            目标位姿有 6 个约束。
+
+            因此不保证任意目标位姿都能够求解成功。
+
+        参数：
+            target_position:
+                目标 XYZ 位置，单位 m。
+
+            target_rotation:
+                目标 3x3 旋转矩阵。
+
+            q_init:
+                初始五关节角度，单位 rad。
+
+            gripper_position:
+                夹爪位置，默认固定为 0。
+
+            max_iterations:
+                最大迭代次数。
+
+            position_tolerance:
+                位置误差容限，单位 m。
+
+            orientation_tolerance:
+                姿态误差容限，单位 rad。
+
+            damping:
+                DLS 阻尼系数。
+
+            max_joint_step:
+                单次迭代每个关节的最大变化量，单位 rad。
+
+            orientation_length_scale:
+                姿态误差的特征长度，单位 m/rad。
+
+        返回：
+            {
+                "success": bool,
+                "q": ndarray,
+                "position_error": float,
+                "orientation_error": float,
+                "iterations": int,
+                "message": str
+            }
+        """
+
+        # ==========================================
+        # 1. 输入检查
+        # ==========================================
+
+        target_position = np.asarray(
+            target_position,
+            dtype=float
+        )
+
+        target_rotation = np.asarray(
+            target_rotation,
+            dtype=float
+        )
+
+        q = np.asarray(
+            q_init,
+            dtype=float
+        ).copy()
+
+        if target_position.shape != (3,):
+
+            raise ValueError(
+                "target_position must have shape (3,)"
+            )
+
+        if target_rotation.shape != (3, 3):
+
+            raise ValueError(
+                "target_rotation must have shape (3, 3)"
+            )
+
+        if q.shape != (5,):
+
+            raise ValueError(
+                "q_init must contain 5 joint angles"
+            )
+
+        if not (
+            np.all(np.isfinite(target_position))
+            and np.all(np.isfinite(target_rotation))
+            and np.all(np.isfinite(q))
+        ):
+
+            raise ValueError(
+                "IK input contains NaN or Inf"
+            )
+
+        # 检查旋转矩阵是否属于 SO(3)
+        if not np.allclose(
+            target_rotation.T @ target_rotation,
+            np.eye(3),
+            atol=1e-5
+        ):
+
+            raise ValueError(
+                "target_rotation is not orthogonal"
+            )
+
+        if not np.isclose(
+            np.linalg.det(target_rotation),
+            1.0,
+            atol=1e-5
+        ):
+
+            raise ValueError(
+                "target_rotation determinant must be 1"
+            )
+
+        if (
+            max_iterations <= 0
+            or position_tolerance <= 0
+            or orientation_tolerance <= 0
+            or damping <= 0
+            or max_joint_step <= 0
+            or orientation_length_scale <= 0
+        ):
+
+            raise ValueError(
+                "IK parameters must be positive"
+            )
+
+        # ==========================================
+        # 2. 初始关节配置检查
+        # ==========================================
+
+        if np.any(q < self.lower_limits):
+
+            raise ValueError(
+                "Initial configuration exceeds lower limits"
+            )
+
+        if np.any(q > self.upper_limits):
+
+            raise ValueError(
+                "Initial configuration exceeds upper limits"
+            )
+
+        # ==========================================
+        # 3. 构造完整 Pinocchio 配置
+        # ==========================================
+
+        def build_full_configuration(q_arm):
+
+            q_full = pin.neutral(
+                self.model
+            )
+
+            # 设置五个机械臂关节
+            q_full[self.arm_q_indices] = q_arm
+
+            # 夹爪保持固定
+            if self.gripper_q_index is not None:
+
+                q_full[self.gripper_q_index] = (
+                    gripper_position
+                )
+
+            return q_full
+
+        # ==========================================
+        # 4. 计算当前位姿和误差
+        # ==========================================
+
+        def evaluate_pose(q_arm):
+
+            q_full = build_full_configuration(
+                q_arm
+            )
+
+            pin.forwardKinematics(
+                self.model,
+                self.data,
+                q_full
+            )
+
+            pin.updateFramePlacements(
+                self.model,
+                self.data
+            )
+
+            current_pose = self.data.oMf[
+                self.frame_id
+            ]
+
+            current_position = (
+                current_pose.translation.copy()
+            )
+
+            current_rotation = (
+                current_pose.rotation.copy()
+            )
+
+            # 位置误差
+            position_error_vector = (
+                target_position - current_position
+            )
+
+            # 姿态误差：世界坐标系表达
+            orientation_error_vector = pin.log3(
+                target_rotation @ current_rotation.T
+            )
+
+            position_error = np.linalg.norm(
+                position_error_vector
+            )
+
+            orientation_error = np.linalg.norm(
+                orientation_error_vector
+            )
+
+            return {
+                "q_full": q_full,
+                "position": current_position,
+                "rotation": current_rotation,
+                "position_error_vector": position_error_vector,
+                "orientation_error_vector": orientation_error_vector,
+                "position_error": position_error,
+                "orientation_error": orientation_error,
+            }
+
+        # ==========================================
+        # 5. 开始 DLS 迭代
+        # ==========================================
+
+        current_damping = damping
+
+        success = False
+
+        message = "Maximum iterations reached"
+
+        iteration = 0
+
+        for iteration in range(1, max_iterations + 1):
+
+            # --------------------------------------
+            # 5.1 计算当前位姿误差
+            # --------------------------------------
+
+            result = evaluate_pose(q)
+
+            position_error = result[
+                "position_error"
+            ]
+
+            orientation_error = result[
+                "orientation_error"
+            ]
+
+            # --------------------------------------
+            # 5.2 同时检查位置和姿态
+            # --------------------------------------
+
+            if (
+                position_error <= position_tolerance
+                and orientation_error <= orientation_tolerance
+            ):
+
+                success = True
+
+                message = "Full pose IK converged"
+
+                break
+
+            # --------------------------------------
+            # 5.3 计算六维误差
+            # --------------------------------------
+
+            error = np.concatenate([
+
+                result["position_error_vector"],
+
+                orientation_length_scale
+                * result["orientation_error_vector"],
+
+            ])
+
+            # --------------------------------------
+            # 5.4 计算 Pinocchio 完整雅可比矩阵
+            # --------------------------------------
+
+            q_full = result["q_full"]
+
+            pin.computeJointJacobians(
+                self.model,
+                self.data,
+                q_full
+            )
+
+            pin.updateFramePlacements(
+                self.model,
+                self.data
+            )
+
+            J_full = pin.getFrameJacobian(
+                self.model,
+                self.data,
+                self.frame_id,
+                pin.ReferenceFrame.LOCAL_WORLD_ALIGNED
+            )
+
+            # 只提取五个机械臂关节
+            J = J_full[:, self.arm_v_indices]
+
+            # J: 6 x 5
+
+            # --------------------------------------
+            # 5.5 对姿态雅可比进行相同的尺度变换
+            # --------------------------------------
+
+            J_weighted = J.copy()
+
+            J_weighted[3:6, :] *= (
+                orientation_length_scale
+            )
+
+            # --------------------------------------
+            # 5.6 Damped Least Squares
+            # --------------------------------------
+
+            identity = np.eye(6)
+
+            A = (
+                J_weighted @ J_weighted.T
+                + current_damping**2 * identity
+            )
+
+            dq = J_weighted.T @ np.linalg.solve(
+                A,
+                error
+            )
+
+            # 限制每个关节单次变化量
+            dq = np.clip(
+                dq,
+                -max_joint_step,
+                max_joint_step
+            )
+
+            # 当前加权误差
+            current_cost = np.linalg.norm(
+                error
+            )
+
+            # --------------------------------------
+            # 5.7 回溯线搜索
+            # --------------------------------------
+
+            accepted = False
+
+            for alpha in [
+                1.0,
+                0.5,
+                0.25,
+                0.125,
+                0.0625,
+            ]:
+
+                # 构造完整关节速度增量
+                v_full = np.zeros(
+                    self.model.nv
+                )
+
+                v_full[self.arm_v_indices] = (
+                    alpha * dq
+                )
+
+                # 使用 Pinocchio 积分更新
+                q_candidate_full = pin.integrate(
+                    self.model,
+                    q_full,
+                    v_full
+                )
+
+                q_candidate = (
+                    q_candidate_full[self.arm_q_indices]
+                )
+
+                # 机械臂关节限位
+                q_candidate = np.clip(
+                    q_candidate,
+                    self.lower_limits,
+                    self.upper_limits
+                )
+
+                candidate_result = evaluate_pose(
+                    q_candidate
+                )
+
+                candidate_error = np.concatenate([
+
+                    candidate_result[
+                        "position_error_vector"
+                    ],
+
+                    orientation_length_scale
+                    * candidate_result[
+                        "orientation_error_vector"
+                    ],
+
+                ])
+
+                candidate_cost = np.linalg.norm(
+                    candidate_error
+                )
+
+                # 只有误差下降才接受
+                if candidate_cost < current_cost - 1e-12:
+
+                    q = q_candidate
+
+                    current_damping = max(
+                        current_damping * 0.7,
+                        1e-4
+                    )
+
+                    accepted = True
+
+                    break
+
+            # --------------------------------------
+            # 5.8 如果没有找到更好的解
+            # --------------------------------------
+
+            if not accepted:
+
+                current_damping *= 10.0
+
+                if current_damping > 100.0:
+
+                    message = (
+                        "DLS stalled. Target pose may be "
+                        "unreachable or near a singularity."
+                    )
+
+                    break
+
+        # ==========================================
+        # 6. 最终误差检查
+        # ==========================================
+
+        final_result = evaluate_pose(q)
+
+        position_error = final_result[
+            "position_error"
+        ]
+
+        orientation_error = final_result[
+            "orientation_error"
+        ]
+
+        success = (
+            position_error <= position_tolerance
+            and orientation_error <= orientation_tolerance
+        )
+
+        if success:
+
+            message = "Full pose IK converged"
+
+        elif position_error <= position_tolerance:
+
+            message = (
+                "Position converged, but orientation "
+                "constraint was not satisfied."
+            )
+
+        elif orientation_error <= orientation_tolerance:
+
+            message = (
+                "Orientation converged, but position "
+                "constraint was not satisfied."
+            )
+
+        else:
+
+            if message == "Maximum iterations reached":
+
+                message = (
+                    "Full pose IK did not converge. "
+                    "Target may be unreachable for a 5-DOF robot."
+                )
+
+        # ==========================================
+        # 7. 返回结果
+        # ==========================================
+
+        return {
+
+            "success": success,
+
+            "q": q.copy(),
+
+            "position_error": float(
+                position_error
+            ),
+
+            "orientation_error": float(
+                orientation_error
+            ),
+
+            "iterations": iteration,
+
+            "message": message,
+
+        }

@@ -384,3 +384,102 @@ def test_movel_invalid_target(planner):
             joint_jerk_limits=DEMO_JERK_LIMITS,
 
         )
+
+
+import numpy as np
+import pytest
+
+from config.robot_config import URDF_PATH
+
+from so101.model.pinocchio_model import (
+    SO101PinocchioModel
+)
+
+
+@pytest.fixture(scope="module")
+def robot():
+
+    return SO101PinocchioModel(
+        URDF_PATH
+    )
+
+
+def test_pose_ik_reachable(robot):
+
+    q_goal = np.deg2rad([
+        5,
+        -22,
+        43,
+        -21,
+        3,
+    ])
+
+    target_pose = robot.forward_kinematics(
+        q_goal
+    )
+
+    result = robot.inverse_kinematics_pose(
+
+        target_position=target_pose["position"],
+
+        target_rotation=target_pose["rotation"],
+
+        q_init=q_goal,
+
+    )
+
+    assert result["success"]
+
+    assert result["position_error"] < 1e-4
+
+    assert result["orientation_error"] < 1e-3
+
+
+def test_pose_ik_unreachable(robot):
+
+    q_init = np.deg2rad([
+        0,
+        -20,
+        40,
+        -20,
+        0,
+    ])
+
+    result = robot.inverse_kinematics_pose(
+
+        target_position=np.array([
+            5.0,
+            5.0,
+            5.0,
+        ]),
+
+        target_rotation=np.eye(3),
+
+        q_init=q_init,
+
+        max_iterations=100,
+
+    )
+
+    # 不可达目标不应被误判为成功
+    assert not result["success"]
+
+
+def test_pose_ik_invalid_rotation(robot):
+
+    q_init = np.zeros(5)
+
+    invalid_rotation = np.ones((3, 3))
+
+    with pytest.raises(ValueError):
+
+        robot.inverse_kinematics_pose(
+
+            target_position=np.zeros(3),
+
+            target_rotation=invalid_rotation,
+
+            q_init=q_init,
+
+        )
+

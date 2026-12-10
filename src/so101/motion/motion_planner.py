@@ -1,3 +1,6 @@
+import pinocchio as pin
+
+from scipy.interpolate import make_interp_spline
 from scipy.interpolate import CubicSpline
 import numpy as np
 
@@ -1042,3 +1045,807 @@ class SO101MotionPlanner:
         )
 
         return trajectory
+    
+    # ==================================================
+    # 6. Full Pose MoveL
+    # ==================================================
+
+    def movel_pose(
+        self,
+        q_start,
+        target_position,
+        target_rotation,
+        dt=0.01,
+
+        # 笛卡尔平移限制
+        cartesian_velocity_limit=0.03,
+        cartesian_acceleration_limit=0.10,
+        cartesian_jerk_limit=1.0,
+
+        # 末端旋转限制
+        angular_velocity_limit=0.5,
+        angular_acceleration_limit=1.0,
+        angular_jerk_limit=5.0,
+
+        # 关节限制
+        joint_velocity_limits=None,
+        joint_acceleration_limits=None,
+        joint_jerk_limits=None,
+
+        # IK 参数
+        ik_position_tolerance=1e-4,
+        ik_orientation_tolerance=1e-3,
+        ik_orientation_length_scale=0.05,
+        max_ik_iterations=300,
+
+        # 路径参数
+        num_path_points=101,
+
+        # 时间缩放参数
+        max_time_scaling_iterations=12,
+
+        # 最终路径误差限制
+        path_position_tolerance=2e-4,
+        path_orientation_tolerance=2e-3,
+    ):
+        """
+        完整位姿 MoveL。
+
+        运动要求：
+
+            1. 末端 XYZ 沿直线运动。
+            2. 末端姿态沿 SO(3) 最短旋转路径变化。
+            3. 每个路径点均通过完整位姿 IK。
+            4. 使用 S 曲线进行时间参数化。
+            5. 检查五个关节的运动限制。
+            6. 必要时自动进行时间缩放。
+
+        注意：
+
+            SO-101 只有五个自由度。
+
+            因此完整位姿 MoveL 不保证任意路径
+            都存在满足全部六维约束的解。
+
+        返回：
+
+            JointTrajectory
+        """
+
+        # ==========================================
+        # 1. 检查输入
+        # ==========================================
+
+        q_start = self._validate_joint_position(
+            q_start,
+            "q_start"
+        )
+
+        target_position = np.asarray(
+            target_position,
+            dtype=float
+        )
+
+        target_rotation = np.asarray(
+            target_rotation,
+            dtype=float
+        )
+
+        if target_position.shape != (3,):
+
+            raise ValueError(
+                "target_position must have shape (3,)"
+            )
+
+        if target_rotation.shape != (3, 3):
+
+            raise ValueError(
+                "target_rotation must have shape (3, 3)"
+            )
+
+        if not (
+            np.all(np.isfinite(target_position))
+            and np.all(np.isfinite(target_rotation))
+        ):
+
+            raise ValueError(
+                "Target pose contains invalid values"
+            )
+
+        # ==========================================
+        # 2. 检查所有运动限制
+        # ==========================================
+
+        all_limits = [
+
+            dt,
+
+            cartesian_velocity_limit,
+            cartesian_acceleration_limit,
+            cartesian_jerk_limit,
+
+            angular_velocity_limit,
+            angular_acceleration_limit,
+            angular_jerk_limit,
+
+            path_position_tolerance,
+            path_orientation_tolerance,
+
+        ]
+
+        if not np.all(
+            np.isfinite(all_limits)
+        ):
+
+            raise ValueError(
+                "Motion parameters must be finite"
+            )
+
+        if np.any(
+            np.asarray(all_limits) <= 0
+        ):
+
+            raise ValueError(
+                "Motion parameters must be positive"
+            )
+
+        if num_path_points < 7:
+
+            raise ValueError(
+                "num_path_points must be at least 7"
+            )
+
+        if max_time_scaling_iterations <= 0:
+
+            raise ValueError(
+                "max_time_scaling_iterations must be positive"
+            )
+
+        if (
+            joint_velocity_limits is None
+            or joint_acceleration_limits is None
+            or joint_jerk_limits is None
+        ):
+
+            raise ValueError(
+                "All three joint motion limits are required"
+            )
+
+        joint_velocity_limits = expand_joint_limit(
+            joint_velocity_limits,
+            self.ARM_DOF,
+            "joint_velocity_limits"
+        )
+
+        joint_acceleration_limits = expand_joint_limit(
+            joint_acceleration_limits,
+            self.ARM_DOF,
+            "joint_acceleration_limits"
+        )
+
+        joint_jerk_limits = expand_joint_limit(
+            joint_jerk_limits,
+            self.ARM_DOF,
+            "joint_jerk_limits"
+        )
+
+        # ==========================================
+        # 3. 获取起始末端位姿
+        # ==========================================
+
+        start_pose = self.robot.forward_kinematics(
+            q_start
+        )
+
+        start_position = start_pose[
+            "position"
+        ]
+
+        start_rotation = start_pose[
+            "rotation"
+        ]
+
+        # ==========================================
+        # 4. 计算平移和旋转路径参数
+        # ==========================================
+
+        delta_position = (
+            target_position - start_position
+        )
+
+        path_length = np.linalg.norm(
+            delta_position
+        )
+
+        # 旋转向量
+        rotation_delta = pin.log3(
+            start_rotation.T @ target_rotation
+        )
+
+        rotation_angle = np.linalg.norm(
+            rotation_delta
+        )
+
+        if (
+            path_length < 1e-9
+            and rotation_angle < 1e-9
+        ):
+
+            raise ValueError(
+                "Start and target poses are identical"
+            )
+
+        # ==========================================
+        # 5. 计算统一路径参数限制
+        # ==========================================
+
+        def calculate_path_limit(
+            linear_limit,
+            angular_limit
+        ):
+
+            candidates = []
+
+            # 平移限制
+            if path_length > 1e-9:
+
+                candidates.append(
+                    linear_limit / path_length
+                )
+
+            # 旋转限制
+            if rotation_angle > 1e-9:
+
+                candidates.append(
+                    angular_limit / rotation_angle
+                )
+
+            return min(candidates)
+
+        path_velocity_limit = calculate_path_limit(
+            cartesian_velocity_limit,
+            angular_velocity_limit
+        )
+
+        path_acceleration_limit = calculate_path_limit(
+            cartesian_acceleration_limit,
+            angular_acceleration_limit
+        )
+
+        path_jerk_limit = calculate_path_limit(
+            cartesian_jerk_limit,
+            angular_jerk_limit
+        )
+
+        # ==========================================
+        # 6. 预计算固定完整位姿路径
+        # ==========================================
+
+        # 路径采样与运动时间无关
+        path_s = np.linspace(
+            0.0,
+            1.0,
+            num_path_points
+        )
+
+        q_geometry = np.zeros((
+            num_path_points,
+            self.ARM_DOF
+        ))
+
+        q_geometry[0] = q_start
+
+        q_seed = q_start.copy()
+
+        max_ik_iterations_used = 0
+
+        # ------------------------------------------
+        # 6.1 逐点生成完整目标位姿并求解 IK
+        # ------------------------------------------
+
+        for i in range(1, num_path_points):
+
+            s_current = path_s[i]
+
+            # 目标位置
+            desired_position = (
+                start_position
+                + s_current * delta_position
+            )
+
+            # 目标姿态
+            desired_rotation = (
+                start_rotation
+                @ pin.exp3(
+                    s_current * rotation_delta
+                )
+            )
+
+            # 完整位姿 IK
+            ik_result = self.robot.inverse_kinematics_pose(
+
+                target_position=desired_position,
+
+                target_rotation=desired_rotation,
+
+                q_init=q_seed,
+
+                max_iterations=max_ik_iterations,
+
+                position_tolerance=ik_position_tolerance,
+
+                orientation_tolerance=ik_orientation_tolerance,
+
+                orientation_length_scale=(
+                    ik_orientation_length_scale
+                ),
+
+            )
+
+            if not ik_result["success"]:
+
+                raise RuntimeError(
+                    "Full-pose MoveL IK failed. "
+                    f"Waypoint: {i}/{num_path_points - 1}, "
+                    f"Position error: "
+                    f"{ik_result['position_error']:.8f} m, "
+                    f"Orientation error: "
+                    f"{ik_result['orientation_error']:.8f} rad. "
+                    f"Reason: {ik_result['message']}"
+                )
+
+            q_current = ik_result["q"]
+
+            q_geometry[i] = q_current
+
+            # 连续 IK 热启动
+            q_seed = q_current.copy()
+
+            max_ik_iterations_used = max(
+                max_ik_iterations_used,
+                ik_result["iterations"]
+            )
+
+        # ==========================================
+        # 7. 使用五次 B 样条拟合 q(s)
+        # ==========================================
+
+        # 五次样条在内部节点具有更高阶的连续性，
+        # 适合后续计算速度、加速度和加加速度。
+
+        q_spline = make_interp_spline(
+            path_s,
+            q_geometry,
+            k=5,
+            axis=0
+        )
+
+        # 密集检查关节位置限制
+        dense_s = np.linspace(
+            0.0,
+            1.0,
+            1001
+        )
+
+        dense_q = q_spline(
+            dense_s
+        )
+
+        if np.any(
+            dense_q < self.lower_limits - 1e-8
+        ):
+
+            raise RuntimeError(
+                "Interpolated pose path exceeds lower joint limits"
+            )
+
+        if np.any(
+            dense_q > self.upper_limits + 1e-8
+        ):
+
+            raise RuntimeError(
+                "Interpolated pose path exceeds upper joint limits"
+            )
+
+        # ==========================================
+        # 8. 时间缩放
+        # ==========================================
+
+        time_scale = 1.0
+
+        final_result = None
+
+        last_ratios = None
+
+        for iteration in range(
+            max_time_scaling_iterations
+        ):
+
+            # --------------------------------------
+            # 8.1 生成归一化 S 曲线
+            # --------------------------------------
+
+            scalar_trajectory = s_curve_trajectory(
+
+                q_start=np.array([0.0]),
+
+                q_goal=np.array([1.0]),
+
+                velocity_limits=np.array([
+                    path_velocity_limit / time_scale
+                ]),
+
+                acceleration_limits=np.array([
+                    path_acceleration_limit
+                    / time_scale**2
+                ]),
+
+                jerk_limits=np.array([
+                    path_jerk_limit
+                    / time_scale**3
+                ]),
+
+                dt=dt,
+
+            )
+
+            t = scalar_trajectory.t
+
+            s = scalar_trajectory.q[:, 0]
+
+            sd = scalar_trajectory.qd[:, 0]
+
+            sdd = scalar_trajectory.qdd[:, 0]
+
+            sj = scalar_trajectory.qddd[:, 0]
+
+            # --------------------------------------
+            # 8.2 根据 s(t) 获取关节轨迹
+            # --------------------------------------
+
+            q_path = q_spline(
+                s,
+                nu=0
+            )
+
+            q_s = q_spline(
+                s,
+                nu=1
+            )
+
+            q_ss = q_spline(
+                s,
+                nu=2
+            )
+
+            q_sss = q_spline(
+                s,
+                nu=3
+            )
+
+            # --------------------------------------
+            # 8.3 关节速度
+            # --------------------------------------
+
+            qd = (
+                q_s
+                * sd[:, None]
+            )
+
+            # --------------------------------------
+            # 8.4 关节加速度
+            # --------------------------------------
+
+            qdd = (
+                q_ss
+                * sd[:, None]**2
+
+                + q_s
+                * sdd[:, None]
+            )
+
+            # --------------------------------------
+            # 8.5 关节加加速度
+            # --------------------------------------
+
+            qddd = (
+                q_sss
+                * sd[:, None]**3
+
+                + 3.0
+                * q_ss
+                * (sd * sdd)[:, None]
+
+                + q_s
+                * sj[:, None]
+            )
+
+            # --------------------------------------
+            # 8.6 检查关节位置限制
+            # --------------------------------------
+
+            if np.any(
+                q_path < self.lower_limits - 1e-8
+            ):
+
+                raise RuntimeError(
+                    "Pose trajectory exceeds lower joint limits"
+                )
+
+            if np.any(
+                q_path > self.upper_limits + 1e-8
+            ):
+
+                raise RuntimeError(
+                    "Pose trajectory exceeds upper joint limits"
+                )
+
+            # --------------------------------------
+            # 8.7 检查速度、加速度和加加速度
+            # --------------------------------------
+
+            max_velocity = np.max(
+                np.abs(qd),
+                axis=0
+            )
+
+            max_acceleration = np.max(
+                np.abs(qdd),
+                axis=0
+            )
+
+            max_jerk = np.max(
+                np.abs(qddd),
+                axis=0
+            )
+
+            velocity_ratio = np.max(
+                max_velocity / joint_velocity_limits
+            )
+
+            acceleration_ratio = np.max(
+                max_acceleration
+                / joint_acceleration_limits
+            )
+
+            jerk_ratio = np.max(
+                max_jerk / joint_jerk_limits
+            )
+
+            last_ratios = {
+
+                "velocity": float(velocity_ratio),
+
+                "acceleration": float(acceleration_ratio),
+
+                "jerk": float(jerk_ratio),
+
+            }
+
+            print(
+                f"[Pose MoveL] Iteration {iteration + 1:02d} | "
+                f"Scale: {time_scale:.4f} | "
+                f"V: {velocity_ratio:.4f} | "
+                f"A: {acceleration_ratio:.4f} | "
+                f"J: {jerk_ratio:.4f}"
+            )
+
+            # --------------------------------------
+            # 8.8 判断是否满足限制
+            # --------------------------------------
+
+            required_scale = max(
+
+                velocity_ratio,
+
+                np.sqrt(acceleration_ratio),
+
+                np.cbrt(jerk_ratio),
+
+                1.0,
+
+            )
+
+            if required_scale <= 1.0:
+
+                final_result = {
+
+                    "t": t,
+
+                    "s": s,
+
+                    "q": q_path,
+
+                    "qd": qd,
+
+                    "qdd": qdd,
+
+                    "qddd": qddd,
+
+                    "time_scale": time_scale,
+
+                    "ratios": last_ratios,
+
+                }
+
+                break
+
+            # 整体延长运动时间
+            time_scale *= (
+                required_scale * 1.05
+            )
+
+        # ==========================================
+        # 9. 判断时间缩放是否成功
+        # ==========================================
+
+        if final_result is None:
+
+            raise RuntimeError(
+                "Full-pose MoveL time scaling failed. "
+                f"Last ratios: {last_ratios}"
+            )
+
+        # ==========================================
+        # 10. 验证最终完整位姿路径
+        # ==========================================
+
+        t = final_result["t"]
+
+        s = final_result["s"]
+
+        q_path = final_result["q"]
+
+        desired_positions = (
+            start_position[None, :]
+            + s[:, None] * delta_position[None, :]
+        )
+
+        desired_rotations = np.array([
+
+            start_rotation
+            @ pin.exp3(si * rotation_delta)
+
+            for si in s
+
+        ])
+
+        actual_positions = []
+
+        actual_rotations = []
+
+        for q_current in q_path:
+
+            pose = self.robot.forward_kinematics(
+                q_current
+            )
+
+            actual_positions.append(
+                pose["position"]
+            )
+
+            actual_rotations.append(
+                pose["rotation"]
+            )
+
+        actual_positions = np.asarray(
+            actual_positions
+        )
+
+        actual_rotations = np.asarray(
+            actual_rotations
+        )
+
+        position_errors = np.linalg.norm(
+            actual_positions - desired_positions,
+            axis=1
+        )
+
+        orientation_errors = np.array([
+
+            np.linalg.norm(
+                pin.log3(
+                    desired_rotations[i]
+                    @ actual_rotations[i].T
+                )
+            )
+
+            for i in range(len(s))
+
+        ])
+
+        max_position_error = np.max(
+            position_errors
+        )
+
+        max_orientation_error = np.max(
+            orientation_errors
+        )
+
+        # 路径误差检查
+        if max_position_error > path_position_tolerance:
+
+            raise RuntimeError(
+                "Full-pose MoveL Cartesian position error "
+                f"exceeds tolerance: {max_position_error:.8f} m"
+            )
+
+        if max_orientation_error > path_orientation_tolerance:
+
+            raise RuntimeError(
+                "Full-pose MoveL orientation error "
+                f"exceeds tolerance: {max_orientation_error:.8f} rad"
+            )
+
+        # ==========================================
+        # 11. 构造统一 JointTrajectory
+        # ==========================================
+
+        trajectory = JointTrajectory(
+
+            t=final_result["t"],
+
+            q=final_result["q"],
+
+            qd=final_result["qd"],
+
+            qdd=final_result["qdd"],
+
+            qddd=final_result["qddd"],
+
+            method="movel_full_pose_s_curve",
+
+            metadata={
+
+                "command": "MoveL_FullPose",
+
+                "planning_method": "s_curve",
+
+                "start_configuration": q_start.copy(),
+
+                "start_position": start_position.copy(),
+
+                "target_position": target_position.copy(),
+
+                "start_rotation": start_rotation.copy(),
+
+                "target_rotation": target_rotation.copy(),
+
+                "cartesian_path_length": float(path_length),
+
+                "rotation_angle": float(rotation_angle),
+
+                "max_cartesian_error": float(
+                    max_position_error
+                ),
+
+                "max_orientation_error": float(
+                    max_orientation_error
+                ),
+
+                "time_scale": float(
+                    final_result["time_scale"]
+                ),
+
+                "velocity_ratio": (
+                    final_result["ratios"]["velocity"]
+                ),
+
+                "acceleration_ratio": (
+                    final_result["ratios"]["acceleration"]
+                ),
+
+                "jerk_ratio": (
+                    final_result["ratios"]["jerk"]
+                ),
+
+                "max_ik_iterations": (
+                    max_ik_iterations_used
+                ),
+
+            }
+
+        )
+
+        return trajectory
+
