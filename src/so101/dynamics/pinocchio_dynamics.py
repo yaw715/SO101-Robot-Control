@@ -305,3 +305,76 @@ class SO101Dynamics:
         return tau_full[
             self.arm_v_indices
         ].copy()
+
+    # ==================================================
+    # 9. Gravity Compensation Torque
+    # ==================================================
+
+    def gravity_compensation_torque(self, q):
+        """
+        计算机械臂当前姿态所需的重力补偿力矩。
+
+        参数：
+            q:
+                五个机械臂关节角度，单位 rad。
+
+        返回：
+            tau_g:
+                五个关节的理论重力补偿力矩。
+
+                单位：N·m
+
+        数学关系：
+
+            tau_g = g(q)
+
+        注意：
+            这里计算的是理论广义力矩，
+            不是实际舵机输出力矩。
+        """
+
+        tau_g = self.gravity(q)
+
+        return tau_g.copy()
+
+    # ==================================================
+    # 10. RNEA Gravity Verification
+    # ==================================================
+
+    def gravity_from_rnea(self, q):
+        """
+        使用 RNEA 独立计算重力广义力。
+
+        设置：
+            qd = 0
+            qdd = 0
+
+        根据动力学方程：
+
+            RNEA(q, 0, 0) = g(q)
+        """
+
+        q_full = self._build_full_configuration(q)
+
+        qd_full = np.zeros(
+            self.model.nv
+        )
+
+        qdd_full = np.zeros(
+            self.model.nv
+        )
+
+        tau_full = pin.rnea(
+            self.model,
+            self.data,
+            q_full,
+            qd_full,
+            qdd_full
+        )
+
+        tau_arm = tau_full[
+            self.arm_v_indices
+        ]
+
+        return tau_arm.copy()
+

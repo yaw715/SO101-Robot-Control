@@ -121,6 +121,25 @@ Download the upstream model repository separately into `third_party/SO-ARM100`.
 - [x] Pinocchio-MuJoCo gravity comparison
 - [x] Payload dynamics analysis
 
+## Gravity Compensation
+
+- [x] Gravity compensation torque
+- [x] RNEA gravity verification
+- [x] Gravity torque analysis
+- [x] Payload gravity analysis
+
+- [x] Torque actuator model
+- [x] Gravity compensation simulation
+- [x] Gravity compensation with damping
+- [x] External disturbance experiment
+
+- [x] Servo feedback collection
+- [x] Current feedback analysis
+- [x] Load feedback analysis
+- [x] Encoder-to-Pinocchio mapping
+- [x] Gravity torque correlation analysis
+- [x] Current-torque empirical model
+
 ## Development Roadmap
 
 - [x] Development environment setup
@@ -135,7 +154,7 @@ Download the upstream model repository separately into `third_party/SO-ARM100`.
 - [x] MoveJ motion planning
 - [x] MoveL motion planning
 - [x] MuJoCo actuator tracking
-- [ ] Robot dynamics and gravity compensation
+- [x] Robot dynamics and gravity compensation
 - [ ] Admittance control
 - [ ] Impedance control
 - [ ] QP optimization
