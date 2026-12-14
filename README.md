@@ -140,6 +140,21 @@ Download the upstream model repository separately into `third_party/SO-ARM100`.
 - [x] Gravity torque correlation analysis
 - [x] Current-torque empirical model
 
+## Admittance Control
+
+- [x] Continuous admittance model
+- [x] Discrete admittance model
+- [x] Mass parameter analysis
+- [x] Damping parameter analysis
+- [x] Stiffness parameter analysis
+
+- [x] Admittance3D
+- [x] Force filtering
+- [x] Force deadband
+- [x] Acceleration limitation
+- [x] Velocity limitation
+- [x] Displacement limitation
+
 ## Development Roadmap
 
 - [x] Development environment setup
@@ -155,7 +170,7 @@ Download the upstream model repository separately into `third_party/SO-ARM100`.
 - [x] MoveL motion planning
 - [x] MuJoCo actuator tracking
 - [x] Robot dynamics and gravity compensation
-- [ ] Admittance control
+- [x] Admittance control
 - [ ] Impedance control
 - [ ] QP optimization
 - [ ] MPC
