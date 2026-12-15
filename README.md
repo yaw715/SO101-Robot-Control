@@ -171,8 +171,8 @@ Download the upstream model repository separately into `third_party/SO-ARM100`.
 - [x] MuJoCo actuator tracking
 - [x] Robot dynamics and gravity compensation
 - [x] Admittance control
-- [ ] Impedance control
-- [ ] QP optimization
+- [x] Impedance control
+- [x] QP optimization
 - [ ] MPC
 
 ## Project Status
