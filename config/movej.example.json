@@ -1,0 +1,12 @@
+{
+  "port": "COM4",
+  "motor_ids": [1, 2, 3, 4, 5],
+  "reference_counts": [null, null, null, null, null],
+  "reference_deg": [null, null, null, null, null],
+  "signs": [null, null, null, null, null],
+  "min_counts": [null, null, null, null, null],
+  "max_counts": [null, null, null, null, null],
+  "velocity_deg_s": [null, null, null, null, null],
+  "acceleration_deg_s2": [null, null, null, null, null],
+  "jerk_deg_s3": [null, null, null, null, null]
+}

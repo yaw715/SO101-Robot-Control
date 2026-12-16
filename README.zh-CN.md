@@ -56,6 +56,7 @@ python scripts/stage3_mujoco_playback_all.py
 | 08 | 阻抗控制将笛卡尔空间恢复力映射为关节力矩 | [基础模型](scripts/stage8_impedance_basic_demo.py) · [MuJoCo](scripts/stage8_mujoco_impedance.py) |
 | 09 | 在关节和工作空间约束下跟踪 XY 平面李萨如曲线 | [速度级 QP](scripts/stage9_mujoco_qp_velocity.py) |
 | 10 | 滚动优化未来关节速度，跟踪五次多项式轨迹 | [线性 MPC](scripts/stage10_mujoco_linear_mpc.py) |
+| 11 | 使用四种轨迹规划算法预览、仿真和执行五轴 MoveJ | [MoveJ GUI](#hardware) |
 
 **源码导航** · [运动学](src/so101/model/pinocchio_model.py) → [轨迹规划](src/so101/planning/) → [运动规划](src/so101/motion/motion_planner.py) → [动力学](src/so101/dynamics/) → [控制器](src/so101/control/)
 
@@ -160,7 +161,40 @@ python scripts/stage10_mujoco_linear_mpc.py --headless
 
 <a name="hardware"></a>
 
-## 实机反馈
+## MoveJ 工作台与实机反馈
+
+```powershell
+python -m pip install PySide6
+python scripts/stage11_movej.py
+```
+
+[工作台](scripts/stage11_movej.py)内嵌 MuJoCo。拖动五个滑块或输入角度即可预览目标，选择 S 曲线、梯形速度、三次或五次多项式后点击 **仅仿真执行**。回放从零位或最近同步的实测位置开始，青色轨迹显示末端路径。此过程不访问串口。
+
+### 接入五轴 STS3215
+
+```powershell
+python -m pip install "lerobot[feetech]==0.7.1"
+New-Item -ItemType Directory -Force config/local
+if (!(Test-Path config/local/movej.json)) {
+    Copy-Item config/movej.example.json config/local/movej.json
+}
+```
+
+按上文的关节顺序编辑[模板](config/movej.example.json)的本机副本 `config/local/movej.json`，填好后重启。该文件由 Git 忽略。未标定时，**读取真机位置** 可按默认 ID 1～5 读取原始计数，真机执行按钮禁用。
+
+| 配置项 | 含义 |
+| --- | --- |
+| `port`、`motor_ids` | 本机串口与五个舵机 ID，排除夹爪 |
+| `reference_counts`、`reference_deg` | 同一已知姿态下的编码器计数与模型关节角度（度） |
+| `signs` | 计数增加时关节角增大填 1，减小填 −1 |
+| `min_counts`、`max_counts` | 实测可用单圈范围，端点距参考位均须小于 2048 个计数，不跨零 |
+| `velocity_deg_s`、`acceleration_deg_s2`、`jerk_deg_s3` | 实机各轴规划限值，单位分别为 °/s、°/s²、°/s³。理想梯形速度在切换点无有限加加速度 |
+
+先读取真机位置，核对姿态并仿真。单击 **真机执行** 后，[通信层](src/so101/hardware/movej.py)重新读取起点，检查通过即使能并运动，无二次弹窗。名义周期为 20 ms。若下一点相对实测位置的偏差将超过 5°，五轴同步等待，最长 0.5 秒。等待超时或实测位置与上一条已发指令偏差超过 5° 时中止。各轴误差在 1° 以内且停止运动后判定到位。
+
+**停止真机运动** 会中止轨迹并尝试保持实测位置。退出时保留扭矩。通信中断时软件无法保证停机，请确保可直接切断驱动电源。仿真采用运动学回放，不检查碰撞。
+
+### 舵机反馈分析
 
 采集舵机数据前，先在 [LeRobot 采集脚本](scripts/stage6_collect_servo_feedback.py)中设置串口和电机 ID，按实机标定[编码器映射](config/hardware_mapping.py)。随后在[分析脚本](scripts/stage6_analyze_hardware_feedback.py)中设置 `CSV_PATH`，对照电流、负载读数与模型估计的重力矩。仿真限值仅用于演示，实机参数需单独确认。
 
@@ -170,7 +204,7 @@ python scripts/stage10_mujoco_linear_mpc.py --headless
 pytest tests -q
 ```
 
-[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗和速度级 QP。2026-12-16 验证时 **52 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
+[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗、速度级 QP 和模拟总线 MoveJ。2026-12-16 验证时 **67 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
 
 ---
 

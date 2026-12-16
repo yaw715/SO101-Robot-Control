@@ -56,6 +56,7 @@ python scripts/stage3_mujoco_playback_all.py
 | 08 | インピーダンス制御で手先の復元力を関節トルクに変換 | [基本モデル](scripts/stage8_impedance_basic_demo.py) · [MuJoCo](scripts/stage8_mujoco_impedance.py) |
 | 09 | 関節と作業空間の制約下で XY 平面のリサージュ曲線に追従 | [速度レベル QP](scripts/stage9_mujoco_qp_velocity.py) |
 | 10 | 有限区間の関節速度を逐次最適化し、5 次多項式軌道に追従 | [線形 MPC](scripts/stage10_mujoco_linear_mpc.py) |
+| 11 | 4 種類の軌道で 5 軸の MoveJ をプレビュー、シミュレーション、実行 | [MoveJ GUI](#hardware) |
 
 **ソースコード** · [運動学](src/so101/model/pinocchio_model.py) → [軌道生成](src/so101/planning/) → [動作計画](src/so101/motion/motion_planner.py) → [動力学](src/so101/dynamics/) → [制御器](src/so101/control/)
 
@@ -160,7 +161,40 @@ python scripts/stage10_mujoco_linear_mpc.py --headless
 
 <a name="hardware"></a>
 
-## 実機のフィードバック
+## MoveJ ワークベンチと実機フィードバック
+
+```powershell
+python -m pip install PySide6
+python scripts/stage11_movej.py
+```
+
+[ワークベンチ](scripts/stage11_movej.py)には MuJoCo を内蔵しています。スライダーまたは数値入力で 5 関節の目標を確認し、S 字、台形速度、3 次・5 次多項式から選んで **仅仿真执行**（シミュレーション）を押します。ゼロ姿勢または最後に同期した姿勢から再生し、手先の軌跡を水色で表示します。プレビューとシミュレーション中はシリアル通信を行いません。
+
+### STS3215 を 5 軸接続する
+
+```powershell
+python -m pip install "lerobot[feetech]==0.7.1"
+New-Item -ItemType Directory -Force config/local
+if (!(Test-Path config/local/movej.json)) {
+    Copy-Item config/movej.example.json config/local/movej.json
+}
+```
+
+[テンプレート](config/movej.example.json)をコピーした `config/local/movej.json` を上記の関節順で編集し、再起動します。このファイルは Git の管理対象外です。校正前は **读取真机位置**（実機位置の読取り）で ID 1〜5 の生のカウント値を確認できます。実機実行は無効です。
+
+| 設定 | 内容 |
+| --- | --- |
+| `port`、`motor_ids` | シリアルポートとグリッパを除く 5 軸の ID |
+| `reference_counts`、`reference_deg` | 同じ既知の姿勢でのカウント値とモデルの関節角度（度） |
+| `signs` | カウントの増加に伴って角度が増える場合は 1、減る場合は −1 |
+| `min_counts`、`max_counts` | ゼロをまたがず、両端が基準値から 2048 カウント未満の実測範囲 |
+| `velocity_deg_s`、`acceleration_deg_s2`、`jerk_deg_s3` | 各軸の計画上限（°/s、°/s²、°/s³）。理想的な台形速度では切替点で加速度が不連続になります |
+
+実機位置を読み、姿勢を照合してシミュレーションします。**真机执行**（実機実行）を押すと、[通信モジュール](src/so101/hardware/movej.py)が始点を再取得し、点検後に確認ダイアログなしで動作を開始します。標準周期は 20 ms です。次の指令と実測値の差が 5° を超える場合、全軸が最大 0.5 秒待機します。待機時間を超えるか、直前の指令と実測値の差が 5° を超えると中断します。全軸が目標の 1° 以内で静止すると完了します。
+
+**停止真机运动**（停止）で送信を中断し、実測位置での保持を試みます。終了後もトルクを保持します。通信断に備え、駆動電源を直接遮断できるようにしてください。運動学による再生では衝突を検査しません。
+
+### サーボのフィードバック解析
 
 サーボの計測には [LeRobot の収集スクリプト](scripts/stage6_collect_servo_feedback.py)でポートとモータ ID を設定し、実機に合わせて[エンコーダの対応関係](config/hardware_mapping.py)を校正します。[解析スクリプト](scripts/stage6_analyze_hardware_feedback.py)の `CSV_PATH` を指定すると、電流や負荷の値を推定重力トルクと比較できます。実機の制限値はシミュレーション用とは別に確認してください。
 
@@ -170,7 +204,7 @@ python scripts/stage10_mujoco_linear_mpc.py --headless
 pytest tests -q
 ```
 
-[テスト](tests/)は運動学、軌道・動作計画、動力学、重力補償、アドミッタンス、インピーダンス、速度レベル QP を対象としています。2026-12-16 に **52 件すべてが合格** しました。MPC の統合動作は上記のステージ 10 で別途確認しています。
+[テスト](tests/)は運動学、軌道・動作計画、動力学、重力補償、アドミッタンス、インピーダンス、速度レベル QP、模擬バス上の MoveJ を対象としています。2026-12-16 に **67 件すべてが合格** しました。MPC の統合動作は上記のステージ 10 で別途確認しています。
 
 ---
 

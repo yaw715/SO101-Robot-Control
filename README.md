@@ -56,6 +56,7 @@ Each MuJoCo script selects its [scene](#scenes) automatically. Run the scripts f
 | 08 | Impedance control maps Cartesian restoring forces to joint torques | [Model](scripts/stage8_impedance_basic_demo.py) · [MuJoCo](scripts/stage8_mujoco_impedance.py) |
 | 09 | Track an XY Lissajous curve with joint and workspace constraints | [Velocity QP](scripts/stage9_mujoco_qp_velocity.py) |
 | 10 | Track a quintic joint trajectory over a rolling prediction horizon | [Linear MPC](scripts/stage10_mujoco_linear_mpc.py) |
+| 11 | Preview, simulate and execute five-axis MoveJ with four trajectory profiles | [MoveJ GUI](#hardware) |
 
 **Source map** · [Kinematics](src/so101/model/pinocchio_model.py) → [Trajectory profiles](src/so101/planning/) → [Motion planner](src/so101/motion/motion_planner.py) → [Dynamics](src/so101/dynamics/) → [Controllers](src/so101/control/)
 
@@ -160,7 +161,40 @@ The experimental [nonlinear kinematic MPC](src/so101/control/mpc/nonlinear_kinem
 
 <a name="hardware"></a>
 
-## Hardware feedback
+## MoveJ workbench and hardware feedback
+
+```powershell
+python -m pip install PySide6
+python scripts/stage11_movej.py
+```
+
+The [workbench](scripts/stage11_movej.py) embeds MuJoCo. Preview five joint targets using sliders or numeric inputs, choose an S-curve, trapezoidal, cubic or quintic profile and press **仅仿真执行** (Simulate). Playback starts at zero or the last synchronized pose. The cyan trace follows the tool. Preview and simulation do not access the serial port.
+
+### Connect five STS3215 motors
+
+```powershell
+python -m pip install "lerobot[feetech]==0.7.1"
+New-Item -ItemType Directory -Force config/local
+if (!(Test-Path config/local/movej.json)) {
+    Copy-Item config/movej.example.json config/local/movej.json
+}
+```
+
+Edit the local copy of the [template](config/movej.example.json) at `config/local/movej.json` in the joint order above and restart. Git ignores this file. Before calibration, **读取真机位置** (Read) displays raw counts for IDs 1–5 and hardware execution stays disabled.
+
+| Setting | Meaning |
+| --- | --- |
+| `port`, `motor_ids` | Local serial port and five arm motor IDs, excluding the gripper |
+| `reference_counts`, `reference_deg` | Raw counts and model angles in degrees at the same known pose |
+| `signs` | 1 if increasing counts increase the angle, −1 otherwise |
+| `min_counts`, `max_counts` | Verified single-turn range without wraparound, each endpoint less than 2048 counts from the reference |
+| `velocity_deg_s`, `acceleration_deg_s2`, `jerk_deg_s3` | Per-axis hardware planning limits in °/s, °/s² and °/s³. Ideal trapezoids have discontinuous acceleration at switching points |
+
+Read the pose, verify it against the arm and simulate first. One click on **真机执行** (Run on arm) starts [preflight checks](src/so101/hardware/movej.py) and motion without a confirmation dialog. The controller compares feedback with the last command every 20 ms nominally. If the next point would lead by more than 5°, all five axes wait up to 0.5 s. A timeout or a measured error above 5° against the last command stops the move. Completion requires stationary motors within 1° of each target.
+
+**停止真机运动** (Stop) interrupts streaming and attempts to hold the measured pose. Torque stays enabled on exit. Keep a physical power cutoff accessible in case communication fails. Kinematic playback does not check collisions.
+
+### Servo feedback analysis
 
 For servo measurements, configure the port and motor IDs in the [LeRobot collector](scripts/stage6_collect_servo_feedback.py). Calibrate the [encoder mapping](config/hardware_mapping.py) for your arm, then set `CSV_PATH` in the [analysis script](scripts/stage6_analyze_hardware_feedback.py) to compare current and load readings with estimated gravity torque. Use hardware-specific limits for physical experiments.
 
@@ -170,7 +204,7 @@ For servo measurements, configure the port and motor IDs in the [LeRobot collect
 pytest tests -q
 ```
 
-The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance and velocity QP. **52 tests passed** on 2026-12-16. The Stage 10 run above checks the MPC integration separately.
+The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP and MoveJ on a simulated bus. **67 tests passed** on 2026-12-16. The Stage 10 run above checks the MPC integration separately.
 
 ---
 
