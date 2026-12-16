@@ -28,13 +28,7 @@ conda activate so101_robotics
 python -m pip install mujoco==4.1.0 osqp==1.1.3
 ```
 
-Fetch the [SO-101 model](https://github.com/TheRobotStudio/SO-ARM100/tree/141aea7bcac2744d92998e30268c413202a56f96/Simulation/SO101) separately. The pinned revision matches the URDF, MJCF and meshes used here.
-
-```powershell
-git clone --filter=blob:none --sparse https://github.com/TheRobotStudio/SO-ARM100.git third_party/SO-ARM100
-git -C third_party/SO-ARM100 sparse-checkout set Simulation/SO101
-git -C third_party/SO-ARM100 checkout 141aea7bcac2744d92998e30268c413202a56f96
-```
+With the XML, URDF and `assets/` files in `third_party/SO-ARM100/Simulation/SO101/`, you can launch the viewer directly. If your checkout lacks model files, use [model recovery](#recovery).
 
 **Try the interactive trajectory viewer**
 
@@ -48,7 +42,7 @@ Select a profile, set five angles in degrees and press **执行** (Run). Press *
 
 ## Experiment guide
 
-Stages 01–05 use the upstream models. For the MuJoCo runs in stages 06–10, [prepare the control scenes](#scenes) once.
+Each MuJoCo script selects its [scene](#scenes) automatically. Run the scripts from the repository root.
 
 | Stage | Experiment | Entry points |
 | :---: | :--- | :--- |
@@ -71,19 +65,45 @@ Stages 01–05 use the upstream models. For the MuJoCo runs in stages 06–10, [
 
 ## Control scenes
 
-The later experiments include the wrist camera and mount in both models. The three scene files and their matching arm XMLs are local variants under `third_party/SO-ARM100/Simulation/SO101/`. A fresh clone needs the following step.
+Stages 01–05 use the base model. Stages 06–10 pair `so101_new_calib_camera.urdf` with a MuJoCo model that includes the same wrist camera and mount. Keep the scene XMLs, their included arm XMLs and the `assets/` directory together.
+
+| Stage | Scene | Actuation |
+| :---: | :--- | :--- |
+| 01–05 | `scene.xml` | Base model for playback and position tracking |
+| 06 | `scene_gravity_comp.xml` | Gravity compensation via joint motors |
+| 07 · 09 · 10 | `scene_admittance.xml` | Joint position targets |
+| 08 | `scene_impedance.xml` | Joint torques and external forces at `ee_site` |
+
+<a name="recovery"></a>
 
 <details>
-<summary><strong>Generate the six XML files in PowerShell</strong></summary>
+<summary><strong>Restore missing model files · PowerShell</strong></summary>
 
-Run this block once from the project root. It keeps existing files and reads the upstream originals without modifying them.
+Only needed for incomplete checkouts. Run from the project root. The script copies missing files from the pinned [SO-101 model](https://github.com/TheRobotStudio/SO-ARM100/tree/141aea7bcac2744d92998e30268c413202a56f96/Simulation/SO101) and creates any missing control scenes. Existing files are preserved.
 
 ```powershell
 @'
 from pathlib import Path
+from tempfile import TemporaryDirectory
+import shutil
+import subprocess
 import xml.etree.ElementTree as ET
 
 root = Path("third_party/SO-ARM100/Simulation/SO101")
+with TemporaryDirectory() as tmp:
+    repo = Path(tmp) / "SO-ARM100"
+    subprocess.run(["git", "clone", "--filter=blob:none", "--sparse",
+                    "https://github.com/TheRobotStudio/SO-ARM100.git", repo], check=True)
+    subprocess.run(["git", "sparse-checkout", "set", "Simulation/SO101"], cwd=repo, check=True)
+    subprocess.run(["git", "checkout", "141aea7bcac2744d92998e30268c413202a56f96"],
+                   cwd=repo, check=True)
+    source = repo / "Simulation/SO101"
+    for file in source.rglob("*"):
+        target = root / file.relative_to(source)
+        if file.is_file() and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, target)
+
 for mode in ("admittance", "gravity_comp", "impedance"):
     scene = ET.parse(root / "scene.xml")
     arm = ET.parse(root / "so101_new_calib_camera.xml")
@@ -110,17 +130,11 @@ for mode in ("admittance", "gravity_comp", "impedance"):
 
 </details>
 
-| Stage | Scene | Actuation |
-| :---: | :--- | :--- |
-| 06 | `scene_gravity_comp.xml` | Gravity compensation via joint motors |
-| 07 · 09 · 10 | `scene_admittance.xml` | Joint position targets |
-| 08 | `scene_impedance.xml` | Joint torques and external forces at `ee_site` |
-
 <a name="mpc"></a>
 
 ## Linear MPC results
 
-After [scene setup](#scenes), run the five-joint tracking experiment. The [reference generator](src/so101/control/mpc/reference.py) moves from zero to **[20°, −15°, 25°, −20°, 15°]** in four seconds, then holds for one second. Every 20 ms the [controller](src/so101/control/mpc/linear_velocity_mpc.py) optimizes 20 velocity commands over 0.4 s and applies the first one.
+Run the five-joint tracking experiment with `scene_admittance.xml`. The [reference generator](src/so101/control/mpc/reference.py) moves from zero to **[20°, −15°, 25°, −20°, 15°]** in four seconds, then holds for one second. Every 20 ms the [controller](src/so101/control/mpc/linear_velocity_mpc.py) optimizes 20 velocity commands over 0.4 s and applies the first one.
 
 ```powershell
 python scripts/stage10_mujoco_linear_mpc.py --headless

@@ -28,13 +28,7 @@ conda activate so101_robotics
 python -m pip install mujoco==4.1.0 osqp==1.1.3
 ```
 
-单独下载 [SO-101 模型](https://github.com/TheRobotStudio/SO-ARM100/tree/141aea7bcac2744d92998e30268c413202a56f96/Simulation/SO101)。以下命令固定到本项目使用的版本，确保 URDF、MJCF 和网格文件相互匹配。
-
-```powershell
-git clone --filter=blob:none --sparse https://github.com/TheRobotStudio/SO-ARM100.git third_party/SO-ARM100
-git -C third_party/SO-ARM100 sparse-checkout set Simulation/SO101
-git -C third_party/SO-ARM100 checkout 141aea7bcac2744d92998e30268c413202a56f96
-```
+项目从 `third_party/SO-ARM100/Simulation/SO101/` 直接加载 XML、URDF 和 `assets/` 网格。文件齐全时，安装依赖后即可运行。若当前版本缺少文件，请参见[补齐模型文件](#recovery)。
 
 **运行交互式轨迹演示**
 
@@ -48,7 +42,7 @@ python scripts/stage3_mujoco_playback_all.py
 
 ## 实验索引
 
-阶段 01～05 直接使用上游模型。运行阶段 06～10 的 MuJoCo 实验前，先[生成控制场景](#scenes)。
+各 MuJoCo 脚本会自动选择对应的[场景](#scenes)，从项目根目录运行即可。
 
 | 阶段 | 实验内容 | 脚本入口 |
 | :---: | :--- | :--- |
@@ -71,19 +65,45 @@ python scripts/stage3_mujoco_playback_all.py
 
 ## 控制场景
 
-后续实验的 Pinocchio 和 MuJoCo 模型都包含腕部相机和支架。三个场景及各自引用的机械臂 XML 是本地派生文件，存放在 `third_party/SO-ARM100/Simulation/SO101/`。首次克隆后需要执行下面的生成步骤。
+阶段 01～05 使用基础模型。阶段 06～10 使用 `so101_new_calib_camera.urdf`，对应的 MuJoCo 模型也包含腕部相机和支架。请保留场景 XML、场景引用的机械臂 XML 和 `assets/` 目录之间的相对路径。
+
+| 阶段 | 场景文件 | 控制方式 |
+| :---: | :--- | :--- |
+| 01–05 | `scene.xml` | 基础模型，用于轨迹回放与位置跟踪 |
+| 06 | `scene_gravity_comp.xml` | 关节电机力矩控制，补偿重力 |
+| 07 · 09 · 10 | `scene_admittance.xml` | 关节位置控制 |
+| 08 | `scene_impedance.xml` | 关节力矩控制，在 `ee_site` 施加外力 |
+
+<a name="recovery"></a>
 
 <details>
-<summary><strong>在 PowerShell 中生成六个 XML 文件</strong></summary>
+<summary><strong>补齐模型文件 · PowerShell</strong></summary>
 
-在项目根目录执行一次。脚本读取上游原始文件，跳过已存在的文件。
+仅在缺少模型文件时使用。在项目根目录运行以下命令，从指定版本的 [SO-101 模型](https://github.com/TheRobotStudio/SO-ARM100/tree/141aea7bcac2744d92998e30268c413202a56f96/Simulation/SO101) 补齐缺失的文件，并生成缺少的控制场景。已有文件会保留。
 
 ```powershell
 @'
 from pathlib import Path
+from tempfile import TemporaryDirectory
+import shutil
+import subprocess
 import xml.etree.ElementTree as ET
 
 root = Path("third_party/SO-ARM100/Simulation/SO101")
+with TemporaryDirectory() as tmp:
+    repo = Path(tmp) / "SO-ARM100"
+    subprocess.run(["git", "clone", "--filter=blob:none", "--sparse",
+                    "https://github.com/TheRobotStudio/SO-ARM100.git", repo], check=True)
+    subprocess.run(["git", "sparse-checkout", "set", "Simulation/SO101"], cwd=repo, check=True)
+    subprocess.run(["git", "checkout", "141aea7bcac2744d92998e30268c413202a56f96"],
+                   cwd=repo, check=True)
+    source = repo / "Simulation/SO101"
+    for file in source.rglob("*"):
+        target = root / file.relative_to(source)
+        if file.is_file() and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, target)
+
 for mode in ("admittance", "gravity_comp", "impedance"):
     scene = ET.parse(root / "scene.xml")
     arm = ET.parse(root / "so101_new_calib_camera.xml")
@@ -110,17 +130,11 @@ for mode in ("admittance", "gravity_comp", "impedance"):
 
 </details>
 
-| 阶段 | 场景文件 | 控制方式 |
-| :---: | :--- | :--- |
-| 06 | `scene_gravity_comp.xml` | 关节电机力矩控制，补偿重力 |
-| 07 · 09 · 10 | `scene_admittance.xml` | 关节位置控制 |
-| 08 | `scene_impedance.xml` | 关节力矩控制，在 `ee_site` 施加外力 |
-
 <a name="mpc"></a>
 
 ## 线性 MPC 实测结果
 
-[准备好场景](#scenes)后，运行五关节跟踪实验。[参考轨迹](src/so101/control/mpc/reference.py)从零位出发，4 秒内到达 **[20°、−15°、25°、−20°、15°]**，再保持 1 秒。[控制器](src/so101/control/mpc/linear_velocity_mpc.py)每 20 ms 优化未来 0.4 秒内的 20 步关节速度，每次只执行第一步。
+五关节跟踪实验直接使用 `scene_admittance.xml`。[参考轨迹](src/so101/control/mpc/reference.py)从零位出发，4 秒内到达 **[20°、−15°、25°、−20°、15°]**，再保持 1 秒。[控制器](src/so101/control/mpc/linear_velocity_mpc.py)每 20 ms 优化未来 0.4 秒内的 20 步关节速度，每次只执行第一步。
 
 ```powershell
 python scripts/stage10_mujoco_linear_mpc.py --headless

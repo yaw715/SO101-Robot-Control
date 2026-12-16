@@ -72,4 +72,4 @@ logs/
 # =========================
 # Third-party upstream repository
 # =========================
-third_party/SO-ARM100/
+# third_party/SO-ARM100/

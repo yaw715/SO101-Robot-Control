@@ -28,13 +28,7 @@ conda activate so101_robotics
 python -m pip install mujoco==4.1.0 osqp==1.1.3
 ```
 
-[SO-101 モデル](https://github.com/TheRobotStudio/SO-ARM100/tree/141aea7bcac2744d92998e30268c413202a56f96/Simulation/SO101)を別途取得します。URDF、MJCF、メッシュを実験時と同じリビジョンにそろえます。
-
-```powershell
-git clone --filter=blob:none --sparse https://github.com/TheRobotStudio/SO-ARM100.git third_party/SO-ARM100
-git -C third_party/SO-ARM100 sparse-checkout set Simulation/SO101
-git -C third_party/SO-ARM100 checkout 141aea7bcac2744d92998e30268c413202a56f96
-```
+XML、URDF、`assets/` のメッシュが `third_party/SO-ARM100/Simulation/SO101/` にそろっていれば、そのまま実行できます。ファイルが不足している場合は[モデルの復元](#recovery)を参照してください。
 
 **対話式の軌道再生を試す**
 
@@ -48,7 +42,7 @@ python scripts/stage3_mujoco_playback_all.py
 
 ## 実験ガイド
 
-ステージ 01〜05 は取得したモデルで実行できます。06〜10 の MuJoCo 実験を始める前に、[制御用シーンを生成](#scenes)してください。
+各 MuJoCo スクリプトは対応する[シーン](#scenes)を自動で選択します。リポジトリのルートから実行してください。
 
 | ステージ | 実験内容 | 実行スクリプト |
 | :---: | :--- | :--- |
@@ -71,19 +65,45 @@ python scripts/stage3_mujoco_playback_all.py
 
 ## 制御用シーン
 
-後半の実験では Pinocchio と MuJoCo の両方に手首カメラと取付具を含めます。3 つのシーンと対応するアームの XML は `third_party/SO-ARM100/Simulation/SO101/` に生成するローカルファイルです。初回は次の手順を実行してください。
+ステージ 01〜05 は基本モデルを使用します。06〜10 では `so101_new_calib_camera.urdf` と、同じ手首カメラと取付具を含む MuJoCo モデルを組み合わせます。シーン XML、参照先のアーム XML、`assets/` の相対パスを維持してください。
+
+| ステージ | シーン | 制御方式 |
+| :---: | :--- | :--- |
+| 01–05 | `scene.xml` | 軌道再生と位置追従用の基本モデル |
+| 06 | `scene_gravity_comp.xml` | 関節モータのトルクによる重力補償 |
+| 07 · 09 · 10 | `scene_admittance.xml` | 関節位置指令 |
+| 08 | `scene_impedance.xml` | 関節トルク指令と `ee_site` への外力 |
+
+<a name="recovery"></a>
 
 <details>
-<summary><strong>PowerShell で 6 個の XML ファイルを生成</strong></summary>
+<summary><strong>モデルの復元 · PowerShell</strong></summary>
 
-プロジェクトのルートで一度実行します。元のファイルは読み取り専用で開き、既存の出力ファイルはスキップします。
+ファイルが不足している場合だけ、リポジトリのルートで実行してください。指定リビジョンの [SO-101 モデル](https://github.com/TheRobotStudio/SO-ARM100/tree/141aea7bcac2744d92998e30268c413202a56f96/Simulation/SO101) から不足分をコピーし、欠けている制御用シーンを生成します。既存のファイルは保持されます。
 
 ```powershell
 @'
 from pathlib import Path
+from tempfile import TemporaryDirectory
+import shutil
+import subprocess
 import xml.etree.ElementTree as ET
 
 root = Path("third_party/SO-ARM100/Simulation/SO101")
+with TemporaryDirectory() as tmp:
+    repo = Path(tmp) / "SO-ARM100"
+    subprocess.run(["git", "clone", "--filter=blob:none", "--sparse",
+                    "https://github.com/TheRobotStudio/SO-ARM100.git", repo], check=True)
+    subprocess.run(["git", "sparse-checkout", "set", "Simulation/SO101"], cwd=repo, check=True)
+    subprocess.run(["git", "checkout", "141aea7bcac2744d92998e30268c413202a56f96"],
+                   cwd=repo, check=True)
+    source = repo / "Simulation/SO101"
+    for file in source.rglob("*"):
+        target = root / file.relative_to(source)
+        if file.is_file() and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, target)
+
 for mode in ("admittance", "gravity_comp", "impedance"):
     scene = ET.parse(root / "scene.xml")
     arm = ET.parse(root / "so101_new_calib_camera.xml")
@@ -110,17 +130,11 @@ for mode in ("admittance", "gravity_comp", "impedance"):
 
 </details>
 
-| ステージ | シーン | 制御方式 |
-| :---: | :--- | :--- |
-| 06 | `scene_gravity_comp.xml` | 関節モータのトルクによる重力補償 |
-| 07 · 09 · 10 | `scene_admittance.xml` | 関節位置指令 |
-| 08 | `scene_impedance.xml` | 関節トルク指令と `ee_site` への外力 |
-
 <a name="mpc"></a>
 
 ## 線形 MPC の計測結果
 
-[シーンの準備](#scenes)後に 5 関節の追従実験を実行します。[目標軌道](src/so101/control/mpc/reference.py)はゼロ姿勢から 4 秒で **[20°, −15°, 25°, −20°, 15°]** に達し、1 秒間保持します。[制御器](src/so101/control/mpc/linear_velocity_mpc.py)は 20 ms ごとに 0.4 秒先までの 20 ステップの関節速度を最適化し、先頭の指令を適用します。
+5 関節の追従実験には `scene_admittance.xml` を使用します。[目標軌道](src/so101/control/mpc/reference.py)はゼロ姿勢から 4 秒で **[20°, −15°, 25°, −20°, 15°]** に達し、1 秒間保持します。[制御器](src/so101/control/mpc/linear_velocity_mpc.py)は 20 ms ごとに 0.4 秒先までの 20 ステップの関節速度を最適化し、先頭の指令を適用します。
 
 ```powershell
 python scripts/stage10_mujoco_linear_mpc.py --headless
