@@ -1,0 +1,29 @@
+{
+  "joint_names": [
+    "shoulder_pan",
+    "shoulder_lift",
+    "elbow_flex",
+    "wrist_flex",
+    "wrist_roll"
+  ],
+  "rmse_rad": {
+    "shoulder_pan": 2.583276686664762e-05,
+    "shoulder_lift": 6.119017611722878e-05,
+    "elbow_flex": 5.690795579787193e-05,
+    "wrist_flex": 2.7446148505697375e-05,
+    "wrist_roll": 2.1547919683700525e-05
+  },
+  "max_abs_error_rad": {
+    "shoulder_pan": 3.94926754352376e-05,
+    "shoulder_lift": 0.0008440569231200095,
+    "elbow_flex": 0.0006981628566449649,
+    "wrist_flex": 0.00016296130509441622,
+    "wrist_roll": 3.6603647183958404e-05
+  },
+  "osqp_solve_ms_mean": 0.1288664,
+  "osqp_solve_ms_max": 0.3119,
+  "mpc_wall_ms_mean": 1.6186344000307145,
+  "mpc_wall_ms_max": 3.440799999225419,
+  "max_constraint_violation": 0.0,
+  "sample_count": 250
+}

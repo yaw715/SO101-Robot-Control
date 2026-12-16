@@ -1,0 +1,163 @@
+<p align="center">
+  <a href="README.md">English</a> &nbsp; / &nbsp; <strong>简体中文</strong> &nbsp; / &nbsp; <a href="README.ja.md">日本語</a>
+</p>
+
+![SO-101 Robot Control — Pinocchio × MuJoCo](assets/readme/so101.png)
+
+<p align="center">
+  <a href="#start">快速开始</a> &nbsp; · &nbsp;
+  <a href="#experiments">实验索引</a> &nbsp; · &nbsp;
+  <a href="#scenes">控制场景</a> &nbsp; · &nbsp;
+  <a href="#mpc">线性 MPC 实测结果</a> &nbsp; · &nbsp;
+  <a href="#hardware">实机反馈</a>
+</p>
+
+**SO-101 Robot Control** 用一组 Python 实验串起 SO-101 机械臂的建模、规划与控制。先用 Pinocchio 计算运动学和动力学，再用 MuJoCo 执行控制指令，对照参考轨迹分析误差。实验控制五个机械臂关节，夹爪单独建模。
+
+<a name="start"></a>
+
+## 快速开始
+
+以下步骤基于 **Windows 11、PowerShell 和 Miniconda**，仿真无需连接实体机械臂。克隆后，在项目根目录运行后续命令。
+
+```powershell
+git clone https://github.com/yaw715/SO101-Robot-Control.git
+cd SO101-Robot-Control
+conda create -n so101_robotics -c conda-forge --strict-channel-priority python=3.12 pinocchio=4.1.0 numpy scipy matplotlib pandas pytest tk pip -y
+conda activate so101_robotics
+python -m pip install mujoco==4.1.0 osqp==1.1.3
+```
+
+单独下载 [SO-101 模型](https://github.com/TheRobotStudio/SO-ARM100/tree/141aea7bcac2744d92998e30268c413202a56f96/Simulation/SO101)。以下命令固定到本项目使用的版本，确保 URDF、MJCF 和网格文件相互匹配。
+
+```powershell
+git clone --filter=blob:none --sparse https://github.com/TheRobotStudio/SO-ARM100.git third_party/SO-ARM100
+git -C third_party/SO-ARM100 sparse-checkout set Simulation/SO101
+git -C third_party/SO-ARM100 checkout 141aea7bcac2744d92998e30268c413202a56f96
+```
+
+**运行交互式轨迹演示**
+
+```powershell
+python scripts/stage3_mujoco_playback_all.py
+```
+
+选择规划算法，用滑块设置五个目标关节角度，点击 **执行**。点击 **复位** 后，机械臂回到起点并保留目标值。切换算法，重放同一段运动，就能观察不同的起停过程。
+
+<a name="experiments"></a>
+
+## 实验索引
+
+阶段 01～05 直接使用上游模型。运行阶段 06～10 的 MuJoCo 实验前，先[生成控制场景](#scenes)。
+
+| 阶段 | 实验内容 | 脚本入口 |
+| :---: | :--- | :--- |
+| 01 | 对照两个模型的末端位置与姿态 | [URDF ↔ MJCF](scripts/check_model_consistency.py) |
+| 02 | 用有限差分校验雅可比矩阵，求解逆运动学 | [FK · Jacobian](scripts/stage2_test_kinematics.py) · [IK](scripts/stage4_pose_ik_demo.py) |
+| 03 | 比较三次、五次多项式、梯形速度和 S 曲线 | [轨迹曲线](scripts/stage3_trajectory_demo.py) · [MuJoCo](scripts/stage3_mujoco_playback_all.py) |
+| 04 | 规划关节运动和笛卡尔直线运动，支持姿态插值 | [MoveJ](scripts/stage4_movej_demo.py) · [MoveL](scripts/stage4_movel_demo.py) · [MoveL + 姿态](scripts/stage4_movel_pose_demo.py) |
+| 05 | 跟踪 MoveJ 轨迹，对比质量矩阵、重力项和非线性项 | [位置跟踪](scripts/stage5_position_tracking.py) · [动力学](scripts/stage5_dynamics_compare.py) |
+| 06 | 计算重力矩，测试扰动下的重力补偿 | [重力矩](scripts/stage6_gravity_torque_demo.py) · [MuJoCo](scripts/stage6_mujoco_gravity_comp.py) |
+| 07 | 导纳控制将滤波后的外力转换为运动参考 | [基础模型](scripts/stage7_admittance_basic_demo.py) · [MuJoCo](scripts/stage7_mujoco_admittance.py) |
+| 08 | 阻抗控制将笛卡尔空间恢复力映射为关节力矩 | [基础模型](scripts/stage8_impedance_basic_demo.py) · [MuJoCo](scripts/stage8_mujoco_impedance.py) |
+| 09 | 在关节和工作空间约束下跟踪 XY 平面李萨如曲线 | [速度级 QP](scripts/stage9_mujoco_qp_velocity.py) |
+| 10 | 滚动优化未来关节速度，跟踪五次多项式轨迹 | [线性 MPC](scripts/stage10_mujoco_linear_mpc.py) |
+
+**源码导航** · [运动学](src/so101/model/pinocchio_model.py) → [轨迹规划](src/so101/planning/) → [运动规划](src/so101/motion/motion_planner.py) → [动力学](src/so101/dynamics/) → [控制器](src/so101/control/)
+
+[关节顺序](config/robot_config.py)为 `shoulder_pan` → `shoulder_lift` → `elbow_flex` → `wrist_flex` → `wrist_roll`。[演示参数](config/motion_limits.py)采用弧度、米和秒。
+
+<a name="scenes"></a>
+
+## 控制场景
+
+后续实验的 Pinocchio 和 MuJoCo 模型都包含腕部相机和支架。三个场景及各自引用的机械臂 XML 是本地派生文件，存放在 `third_party/SO-ARM100/Simulation/SO101/`。首次克隆后需要执行下面的生成步骤。
+
+<details>
+<summary><strong>在 PowerShell 中生成六个 XML 文件</strong></summary>
+
+在项目根目录执行一次。脚本读取上游原始文件，跳过已存在的文件。
+
+```powershell
+@'
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+root = Path("third_party/SO-ARM100/Simulation/SO101")
+for mode in ("admittance", "gravity_comp", "impedance"):
+    scene = ET.parse(root / "scene.xml")
+    arm = ET.parse(root / "so101_new_calib_camera.xml")
+    name = f"so101_new_calib_camera_{mode}"
+    scene.getroot().set("model", f"scene_{mode}")
+    scene.find("include").set("file", name + ".xml")
+    arm.getroot().set("model", name)
+    if mode != "gravity_comp":
+        site = arm.find(".//site[@name='gripperframe']")
+        parent = arm.find(".//site[@name='gripperframe']/..")
+        ET.SubElement(parent, "site", name="ee_site", pos=site.get("pos"),
+                      quat=site.get("quat"), size="0.005", rgba="1 0 0 1")
+    if mode != "admittance":
+        for motor in arm.findall("./actuator/position"):
+            motor.tag = "motor"
+            motor.set("name", "tau_" + motor.get("joint"))
+            motor.set("gear", "1")
+    for tree, stem in [(arm, name), (scene, f"scene_{mode}")]:
+        path = root / (stem + ".xml")
+        if not path.exists():
+            tree.write(path, encoding="utf-8")
+'@ | python -
+```
+
+</details>
+
+| 阶段 | 场景文件 | 控制方式 |
+| :---: | :--- | :--- |
+| 06 | `scene_gravity_comp.xml` | 关节电机力矩控制，补偿重力 |
+| 07 · 09 · 10 | `scene_admittance.xml` | 关节位置控制 |
+| 08 | `scene_impedance.xml` | 关节力矩控制，在 `ee_site` 施加外力 |
+
+<a name="mpc"></a>
+
+## 线性 MPC 实测结果
+
+[准备好场景](#scenes)后，运行五关节跟踪实验。[参考轨迹](src/so101/control/mpc/reference.py)从零位出发，4 秒内到达 **[20°、−15°、25°、−20°、15°]**，再保持 1 秒。[控制器](src/so101/control/mpc/linear_velocity_mpc.py)每 20 ms 优化未来 0.4 秒内的 20 步关节速度，每次只执行第一步。
+
+```powershell
+python scripts/stage10_mujoco_linear_mpc.py --headless
+```
+
+去掉 `--headless` 可观看仿真。每次运行会在 `data/stage10/linear_mpc/` 写入 `linear_mpc_log.csv`、`metrics.json` 和两张图。对比多次实验时，可用 `--output-dir` 分别保存。
+
+![五秒内的关节角度与跟踪误差绝对值](assets/readme/linear-mpc.png)
+
+左图为仿真中的实际关节角度。右图用对数纵轴显示跟踪误差，便于观察目标姿态保持阶段的微小变化。阴影从第 4 秒开始。
+
+| 指标 | 本次仿真 |
+| :--- | ---: |
+| 所有关节的最大绝对误差 | 0.0484° |
+| 五个关节中最大的均方根误差 | 0.00351° |
+| OSQP 平均求解时间 | 0.129 ms |
+| 单次 `mpc.solve()` 平均耗时 | 1.619 ms |
+| 求解器报告的最大约束违反量 | 0 |
+
+数据来自一次本地仿真的 250 个采样点。峰值误差和最大均方根误差均出现在 `shoulder_lift`。耗时与运行环境有关，统计范围不含窗口刷新。
+
+另有实验性的[非线性运动学 MPC](src/so101/control/mpc/nonlinear_kinematic_mpc.py)，需要 CasADi 和自行提供的符号正运动学函数。阶段 10 的示例使用 OSQP 求解线性 MPC。
+
+<a name="hardware"></a>
+
+## 实机反馈
+
+采集舵机数据前，先在 [LeRobot 采集脚本](scripts/stage6_collect_servo_feedback.py)中设置串口和电机 ID，按实机标定[编码器映射](config/hardware_mapping.py)。随后在[分析脚本](scripts/stage6_analyze_hardware_feedback.py)中设置 `CSV_PATH`，对照电流、负载读数与模型估计的重力矩。仿真限值仅用于演示，实机参数需单独确认。
+
+## 验证与测试
+
+```powershell
+pytest tests -q
+```
+
+[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗和速度级 QP。2026-12-16 验证时 **52 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
+
+---
+
+机器人模型与网格来自 [TheRobotStudio / SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100)。页首图片使用 MuJoCo 渲染。

@@ -1,183 +1,164 @@
-# SO101 Robot Control
+<p align="center">
+  <strong>English</strong> &nbsp; / &nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp; / &nbsp; <a href="README.ja.md">日本語</a>
+</p>
 
-A robotics learning and control project based on the SO-101 robotic arm, Pinocchio and MuJoCo.
+![SO-101 Robot Control — Pinocchio × MuJoCo](assets/readme/so101.png)
 
-This project aims to implement and study robot kinematics, trajectory planning, dynamics, motion control and advanced control algorithms through both simulation and real hardware experiments.
+<p align="center">
+  <a href="#start">Quick start</a> &nbsp; · &nbsp;
+  <a href="#experiments">Experiment guide</a> &nbsp; · &nbsp;
+  <a href="#scenes">Control scenes</a> &nbsp; · &nbsp;
+  <a href="#mpc">Linear MPC results</a> &nbsp; · &nbsp;
+  <a href="#hardware">Hardware feedback</a>
+</p>
 
-## Project Goals
+**SO-101 Robot Control** is a set of Python experiments for the five arm joints of the SO-101. Use Pinocchio to predict the motion, run the same commands in MuJoCo, then compare the measured trajectory with the reference. The gripper is modeled separately.
 
-### 1. Robot Kinematics
-- Forward Kinematics (FK)
-- Jacobian Matrix
-- Numerical Inverse Kinematics (Damped Least Squares)
-- Cartesian Motion Control
+<a name="start"></a>
 
-### 2. Trajectory Planning
-- Cubic Polynomial Trajectory
-- Quintic Polynomial Trajectory
-- Trapezoidal Velocity Profile
-- S-Curve Trajectory Planning
+## Quick start
 
-### 3. Motion Control
-- MoveJ
-- MoveL
+Start with **Windows 11, PowerShell and Miniconda**. The simulation runs without a physical arm. Use the repository root for all commands after cloning.
 
-### 4. Robot Dynamics
-- Inverse Dynamics (RNEA)
-- Mass Matrix (CRBA)
-- Forward Dynamics (ABA)
-- Gravity Compensation Analysis
-- Servo Current and Load Feedback Analysis
-
-### 5. Advanced Control
-- Admittance Control
-- Impedance Control
-- Quadratic Programming (QP)
-- Model Predictive Control (MPC)
-
-## Technology Stack
-
-| Technology | Purpose |
-|---|---|
-| Python | Main programming language |
-| Pinocchio | Robot kinematics and dynamics |
-| MuJoCo | Physics simulation |
-| NumPy / SciPy | Numerical computation |
-| Matplotlib | Visualization |
-| LeRobot / Feetech SDK | SO-101 hardware communication |
-| OSQP | Quadratic programming |
-| CasADi | Optimization and MPC |
-
-## Development Environment
-
-- OS: Windows 11
-- Python: 3.12
-- Environment Manager: Miniconda
-
-## Getting Started
-
-Create and activate the Conda environment:
-
-```bash
-conda create -n so101_robotics python=3.12 -y
+```powershell
+git clone https://github.com/yaw715/SO101-Robot-Control.git
+cd SO101-Robot-Control
+conda create -n so101_robotics -c conda-forge --strict-channel-priority python=3.12 pinocchio=4.1.0 numpy scipy matplotlib pandas pytest tk pip -y
 conda activate so101_robotics
+python -m pip install mujoco==4.1.0 osqp==1.1.3
 ```
 
-Install Pinocchio and scientific computing dependencies:
+Fetch the [SO-101 model](https://github.com/TheRobotStudio/SO-ARM100/tree/141aea7bcac2744d92998e30268c413202a56f96/Simulation/SO101) separately. The pinned revision matches the URDF, MJCF and meshes used here.
 
-```bash
-conda config --env --add channels conda-forge
-conda config --env --set channel_priority strict
-
-conda install pinocchio=4.1.0 numpy scipy matplotlib pandas pytest ipykernel -y
+```powershell
+git clone --filter=blob:none --sparse https://github.com/TheRobotStudio/SO-ARM100.git third_party/SO-ARM100
+git -C third_party/SO-ARM100 sparse-checkout set Simulation/SO101
+git -C third_party/SO-ARM100 checkout 141aea7bcac2744d92998e30268c413202a56f96
 ```
 
-Install MuJoCo:
+**Try the interactive trajectory viewer**
 
-```bash
-python -m pip install mujoco
+```powershell
+python scripts/stage3_mujoco_playback_all.py
 ```
 
-## Robot Models
+Select a profile, set five angles in degrees and press **执行** (Run). Press **复位** (Reset) to return to the start while keeping the targets. Switch profiles and replay the same move to compare how the arm starts and stops.
 
-This project uses the official SO-101 model from:
+<a name="experiments"></a>
 
-https://github.com/TheRobotStudio/SO-ARM100
+## Experiment guide
 
-The required SO-101 simulation assets are located in:
+Stages 01–05 use the upstream models. For the MuJoCo runs in stages 06–10, [prepare the control scenes](#scenes) once.
 
-`Simulation/SO101`
+| Stage | Experiment | Entry points |
+| :---: | :--- | :--- |
+| 01 | Compare end-effector poses across the two robot models | [URDF ↔ MJCF](scripts/check_model_consistency.py) |
+| 02 | Check the Jacobian by finite differences and solve inverse kinematics | [FK · Jacobian](scripts/stage2_test_kinematics.py) · [IK](scripts/stage4_pose_ik_demo.py) |
+| 03 | Compare cubic, quintic, trapezoidal and S-curve profiles | [Profiles](scripts/stage3_trajectory_demo.py) · [MuJoCo](scripts/stage3_mujoco_playback_all.py) |
+| 04 | Plan joint moves and straight Cartesian paths with orientation interpolation | [MoveJ](scripts/stage4_movej_demo.py) · [MoveL](scripts/stage4_movel_demo.py) · [MoveL + orientation](scripts/stage4_movel_pose_demo.py) |
+| 05 | Track a MoveJ path and compare mass matrices, gravity and nonlinear terms | [Tracking](scripts/stage5_position_tracking.py) · [Dynamics](scripts/stage5_dynamics_compare.py) |
+| 06 | Compute gravity torques and test compensation under disturbances | [Torque](scripts/stage6_gravity_torque_demo.py) · [MuJoCo](scripts/stage6_mujoco_gravity_comp.py) |
+| 07 | Admittance control converts a filtered force into a motion reference | [Model](scripts/stage7_admittance_basic_demo.py) · [MuJoCo](scripts/stage7_mujoco_admittance.py) |
+| 08 | Impedance control maps Cartesian restoring forces to joint torques | [Model](scripts/stage8_impedance_basic_demo.py) · [MuJoCo](scripts/stage8_mujoco_impedance.py) |
+| 09 | Track an XY Lissajous curve with joint and workspace constraints | [Velocity QP](scripts/stage9_mujoco_qp_velocity.py) |
+| 10 | Track a quintic joint trajectory over a rolling prediction horizon | [Linear MPC](scripts/stage10_mujoco_linear_mpc.py) |
 
-Download the upstream model repository separately into `third_party/SO-ARM100`.
+**Source map** · [Kinematics](src/so101/model/pinocchio_model.py) → [Trajectory profiles](src/so101/planning/) → [Motion planner](src/so101/motion/motion_planner.py) → [Dynamics](src/so101/dynamics/) → [Controllers](src/so101/control/)
 
-## Inverse Kinematics
+[Joint order](config/robot_config.py) runs from `shoulder_pan` through `shoulder_lift`, `elbow_flex`, `wrist_flex` to `wrist_roll`. The [demo settings](config/motion_limits.py) use radians, metres and seconds.
 
-- [x] Position-only IK
-- [x] Full-pose IK
-- [x] Damped Least Squares
-- [x] Joint limit handling
-- [x] Position and orientation error verification
+<a name="scenes"></a>
 
-## Motion Planning
+## Control scenes
 
-- [x] MoveJ
-- [x] Position-constrained MoveL
-- [x] Full-pose MoveL
-- [x] Cartesian orientation interpolation
-- [x] Joint velocity and acceleration constraints
-- [x] Joint jerk constraints
+The later experiments include the wrist camera and mount in both models. The three scene files and their matching arm XMLs are local variants under `third_party/SO-ARM100/Simulation/SO101/`. A fresh clone needs the following step.
 
-## Dynamics and Control
+<details>
+<summary><strong>Generate the six XML files in PowerShell</strong></summary>
 
-- [x] MuJoCo actuator configuration
-- [x] Position actuator control
-- [x] MoveJ trajectory tracking
-- [x] Joint tracking error analysis
-- [x] Mass matrix calculation
-- [x] Gravity calculation
-- [x] Nonlinear effects calculation
-- [x] Inverse dynamics
-- [x] Pinocchio-MuJoCo mass matrix comparison
-- [x] Pinocchio-MuJoCo gravity comparison
-- [x] Payload dynamics analysis
+Run this block once from the project root. It keeps existing files and reads the upstream originals without modifying them.
 
-## Gravity Compensation
+```powershell
+@'
+from pathlib import Path
+import xml.etree.ElementTree as ET
 
-- [x] Gravity compensation torque
-- [x] RNEA gravity verification
-- [x] Gravity torque analysis
-- [x] Payload gravity analysis
+root = Path("third_party/SO-ARM100/Simulation/SO101")
+for mode in ("admittance", "gravity_comp", "impedance"):
+    scene = ET.parse(root / "scene.xml")
+    arm = ET.parse(root / "so101_new_calib_camera.xml")
+    name = f"so101_new_calib_camera_{mode}"
+    scene.getroot().set("model", f"scene_{mode}")
+    scene.find("include").set("file", name + ".xml")
+    arm.getroot().set("model", name)
+    if mode != "gravity_comp":
+        site = arm.find(".//site[@name='gripperframe']")
+        parent = arm.find(".//site[@name='gripperframe']/..")
+        ET.SubElement(parent, "site", name="ee_site", pos=site.get("pos"),
+                      quat=site.get("quat"), size="0.005", rgba="1 0 0 1")
+    if mode != "admittance":
+        for motor in arm.findall("./actuator/position"):
+            motor.tag = "motor"
+            motor.set("name", "tau_" + motor.get("joint"))
+            motor.set("gear", "1")
+    for tree, stem in [(arm, name), (scene, f"scene_{mode}")]:
+        path = root / (stem + ".xml")
+        if not path.exists():
+            tree.write(path, encoding="utf-8")
+'@ | python -
+```
 
-- [x] Torque actuator model
-- [x] Gravity compensation simulation
-- [x] Gravity compensation with damping
-- [x] External disturbance experiment
+</details>
 
-- [x] Servo feedback collection
-- [x] Current feedback analysis
-- [x] Load feedback analysis
-- [x] Encoder-to-Pinocchio mapping
-- [x] Gravity torque correlation analysis
-- [x] Current-torque empirical model
+| Stage | Scene | Actuation |
+| :---: | :--- | :--- |
+| 06 | `scene_gravity_comp.xml` | Gravity compensation via joint motors |
+| 07 · 09 · 10 | `scene_admittance.xml` | Joint position targets |
+| 08 | `scene_impedance.xml` | Joint torques and external forces at `ee_site` |
 
-## Admittance Control
+<a name="mpc"></a>
 
-- [x] Continuous admittance model
-- [x] Discrete admittance model
-- [x] Mass parameter analysis
-- [x] Damping parameter analysis
-- [x] Stiffness parameter analysis
+## Linear MPC results
 
-- [x] Admittance3D
-- [x] Force filtering
-- [x] Force deadband
-- [x] Acceleration limitation
-- [x] Velocity limitation
-- [x] Displacement limitation
+After [scene setup](#scenes), run the five-joint tracking experiment. The [reference generator](src/so101/control/mpc/reference.py) moves from zero to **[20°, −15°, 25°, −20°, 15°]** in four seconds, then holds for one second. Every 20 ms the [controller](src/so101/control/mpc/linear_velocity_mpc.py) optimizes 20 velocity commands over 0.4 s and applies the first one.
 
-## Development Roadmap
+```powershell
+python scripts/stage10_mujoco_linear_mpc.py --headless
+```
 
-- [x] Development environment setup
-- [x] Pinocchio robot model
-- [x] Forward kinematics
-- [x] Jacobian calculation
-- [x] Damped Least Squares IK
-- [x] Cubic polynomial trajectory
-- [x] Quintic polynomial trajectory
-- [x] Trapezoidal velocity planning
-- [x] S-curve trajectory planning
-- [x] MoveJ motion planning
-- [x] MoveL motion planning
-- [x] MuJoCo actuator tracking
-- [x] Robot dynamics and gravity compensation
-- [x] Admittance control
-- [x] Impedance control
-- [x] QP optimization
-- [ ] MPC
+Omit `--headless` to watch the arm. Each run writes `linear_mpc_log.csv`, `metrics.json` and two plots to `data/stage10/linear_mpc/`. Use `--output-dir` to keep runs separate.
 
-## Project Status
+![Measured joint angles and absolute tracking errors over five seconds](assets/readme/linear-mpc.png)
 
-Work in Progress.
+The left panel shows simulated joint positions. The right panel uses a logarithmic scale to reveal small errors during the final hold. The shaded interval starts at 4 s.
 
-This repository is intended for robotics learning, algorithm implementation and experimental research. All algorithms will be developed and validated in simulation before deployment on physical hardware.
+| Metric | Recorded run |
+| :--- | ---: |
+| Largest absolute joint error | 0.0484° |
+| Largest per-joint RMSE | 0.00351° |
+| Mean OSQP solve time | 0.129 ms |
+| Mean time in `mpc.solve()` | 1.619 ms |
+| Maximum reported constraint violation | 0 |
+
+One local simulation, 250 samples. Both peak error and highest RMSE occurred at `shoulder_lift`. The timing measurements depend on the host and exclude viewer updates.
+
+The experimental [nonlinear kinematic MPC](src/so101/control/mpc/nonlinear_kinematic_mpc.py) requires CasADi and a user-supplied symbolic forward-kinematics function. Stage 10 uses the linear OSQP controller.
+
+<a name="hardware"></a>
+
+## Hardware feedback
+
+For servo measurements, configure the port and motor IDs in the [LeRobot collector](scripts/stage6_collect_servo_feedback.py). Calibrate the [encoder mapping](config/hardware_mapping.py) for your arm, then set `CSV_PATH` in the [analysis script](scripts/stage6_analyze_hardware_feedback.py) to compare current and load readings with estimated gravity torque. Use hardware-specific limits for physical experiments.
+
+## Verification
+
+```powershell
+pytest tests -q
+```
+
+The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance and velocity QP. **52 tests passed** on 2026-12-16. The Stage 10 run above checks the MPC integration separately.
+
+---
+
+Robot model and meshes by [TheRobotStudio / SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100). The banner shows the model rendered in MuJoCo.
 

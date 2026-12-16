@@ -1,0 +1,163 @@
+<p align="center">
+  <a href="README.md">English</a> &nbsp; / &nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp; / &nbsp; <strong>日本語</strong>
+</p>
+
+![SO-101 Robot Control — Pinocchio × MuJoCo](assets/readme/so101.png)
+
+<p align="center">
+  <a href="#start">クイックスタート</a> &nbsp; · &nbsp;
+  <a href="#experiments">実験ガイド</a> &nbsp; · &nbsp;
+  <a href="#scenes">制御用シーン</a> &nbsp; · &nbsp;
+  <a href="#mpc">線形 MPC の計測結果</a> &nbsp; · &nbsp;
+  <a href="#hardware">実機のフィードバック</a>
+</p>
+
+**SO-101 Robot Control** は、SO-101 のアーム 5 関節を対象とした Python の実験集です。Pinocchio で運動学と動力学を計算し、MuJoCo で制御指令を実行して、目標軌道と実際の応答を比較できます。グリッパは別に扱います。
+
+<a name="start"></a>
+
+## クイックスタート
+
+以下は **Windows 11、PowerShell、Miniconda** での手順です。シミュレーションに実機は不要です。クローン後はリポジトリのルートで作業します。
+
+```powershell
+git clone https://github.com/yaw715/SO101-Robot-Control.git
+cd SO101-Robot-Control
+conda create -n so101_robotics -c conda-forge --strict-channel-priority python=3.12 pinocchio=4.1.0 numpy scipy matplotlib pandas pytest tk pip -y
+conda activate so101_robotics
+python -m pip install mujoco==4.1.0 osqp==1.1.3
+```
+
+[SO-101 モデル](https://github.com/TheRobotStudio/SO-ARM100/tree/141aea7bcac2744d92998e30268c413202a56f96/Simulation/SO101)を別途取得します。URDF、MJCF、メッシュを実験時と同じリビジョンにそろえます。
+
+```powershell
+git clone --filter=blob:none --sparse https://github.com/TheRobotStudio/SO-ARM100.git third_party/SO-ARM100
+git -C third_party/SO-ARM100 sparse-checkout set Simulation/SO101
+git -C third_party/SO-ARM100 checkout 141aea7bcac2744d92998e30268c413202a56f96
+```
+
+**対話式の軌道再生を試す**
+
+```powershell
+python scripts/stage3_mujoco_playback_all.py
+```
+
+軌道の種類を選び、スライダーで 5 関節の目標角度を度単位で設定し、**执行**（実行）を押します。**复位**（リセット）で目標値を保ったまま初期姿勢に戻せます。軌道を切り替えて同じ動作を再生すると、加速と減速の違いを確認できます。
+
+<a name="experiments"></a>
+
+## 実験ガイド
+
+ステージ 01〜05 は取得したモデルで実行できます。06〜10 の MuJoCo 実験を始める前に、[制御用シーンを生成](#scenes)してください。
+
+| ステージ | 実験内容 | 実行スクリプト |
+| :---: | :--- | :--- |
+| 01 | 両モデルの手先位置と姿勢を照合 | [URDF ↔ MJCF](scripts/check_model_consistency.py) |
+| 02 | 有限差分でヤコビ行列を検証し、逆運動学を解く | [FK · Jacobian](scripts/stage2_test_kinematics.py) · [IK](scripts/stage4_pose_ik_demo.py) |
+| 03 | 3 次・5 次多項式、台形速度、S 字軌道を比較 | [軌道比較](scripts/stage3_trajectory_demo.py) · [MuJoCo](scripts/stage3_mujoco_playback_all.py) |
+| 04 | 関節空間の移動と姿勢補間を伴う直線経路を計画 | [MoveJ](scripts/stage4_movej_demo.py) · [MoveL](scripts/stage4_movel_demo.py) · [MoveL + 姿勢](scripts/stage4_movel_pose_demo.py) |
+| 05 | MoveJ の追従と質量行列・重力項・非線形項の比較 | [位置追従](scripts/stage5_position_tracking.py) · [動力学](scripts/stage5_dynamics_compare.py) |
+| 06 | 重力トルクを算出し、外乱下で重力補償を検証 | [重力トルク](scripts/stage6_gravity_torque_demo.py) · [MuJoCo](scripts/stage6_mujoco_gravity_comp.py) |
+| 07 | アドミッタンス制御でフィルタ処理した外力から目標運動を生成 | [基本モデル](scripts/stage7_admittance_basic_demo.py) · [MuJoCo](scripts/stage7_mujoco_admittance.py) |
+| 08 | インピーダンス制御で手先の復元力を関節トルクに変換 | [基本モデル](scripts/stage8_impedance_basic_demo.py) · [MuJoCo](scripts/stage8_mujoco_impedance.py) |
+| 09 | 関節と作業空間の制約下で XY 平面のリサージュ曲線に追従 | [速度レベル QP](scripts/stage9_mujoco_qp_velocity.py) |
+| 10 | 有限区間の関節速度を逐次最適化し、5 次多項式軌道に追従 | [線形 MPC](scripts/stage10_mujoco_linear_mpc.py) |
+
+**ソースコード** · [運動学](src/so101/model/pinocchio_model.py) → [軌道生成](src/so101/planning/) → [動作計画](src/so101/motion/motion_planner.py) → [動力学](src/so101/dynamics/) → [制御器](src/so101/control/)
+
+[関節の順序](config/robot_config.py)は `shoulder_pan` → `shoulder_lift` → `elbow_flex` → `wrist_flex` → `wrist_roll` です。[デモの設定](config/motion_limits.py)はラジアン、メートル、秒を使います。
+
+<a name="scenes"></a>
+
+## 制御用シーン
+
+後半の実験では Pinocchio と MuJoCo の両方に手首カメラと取付具を含めます。3 つのシーンと対応するアームの XML は `third_party/SO-ARM100/Simulation/SO101/` に生成するローカルファイルです。初回は次の手順を実行してください。
+
+<details>
+<summary><strong>PowerShell で 6 個の XML ファイルを生成</strong></summary>
+
+プロジェクトのルートで一度実行します。元のファイルは読み取り専用で開き、既存の出力ファイルはスキップします。
+
+```powershell
+@'
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+root = Path("third_party/SO-ARM100/Simulation/SO101")
+for mode in ("admittance", "gravity_comp", "impedance"):
+    scene = ET.parse(root / "scene.xml")
+    arm = ET.parse(root / "so101_new_calib_camera.xml")
+    name = f"so101_new_calib_camera_{mode}"
+    scene.getroot().set("model", f"scene_{mode}")
+    scene.find("include").set("file", name + ".xml")
+    arm.getroot().set("model", name)
+    if mode != "gravity_comp":
+        site = arm.find(".//site[@name='gripperframe']")
+        parent = arm.find(".//site[@name='gripperframe']/..")
+        ET.SubElement(parent, "site", name="ee_site", pos=site.get("pos"),
+                      quat=site.get("quat"), size="0.005", rgba="1 0 0 1")
+    if mode != "admittance":
+        for motor in arm.findall("./actuator/position"):
+            motor.tag = "motor"
+            motor.set("name", "tau_" + motor.get("joint"))
+            motor.set("gear", "1")
+    for tree, stem in [(arm, name), (scene, f"scene_{mode}")]:
+        path = root / (stem + ".xml")
+        if not path.exists():
+            tree.write(path, encoding="utf-8")
+'@ | python -
+```
+
+</details>
+
+| ステージ | シーン | 制御方式 |
+| :---: | :--- | :--- |
+| 06 | `scene_gravity_comp.xml` | 関節モータのトルクによる重力補償 |
+| 07 · 09 · 10 | `scene_admittance.xml` | 関節位置指令 |
+| 08 | `scene_impedance.xml` | 関節トルク指令と `ee_site` への外力 |
+
+<a name="mpc"></a>
+
+## 線形 MPC の計測結果
+
+[シーンの準備](#scenes)後に 5 関節の追従実験を実行します。[目標軌道](src/so101/control/mpc/reference.py)はゼロ姿勢から 4 秒で **[20°, −15°, 25°, −20°, 15°]** に達し、1 秒間保持します。[制御器](src/so101/control/mpc/linear_velocity_mpc.py)は 20 ms ごとに 0.4 秒先までの 20 ステップの関節速度を最適化し、先頭の指令を適用します。
+
+```powershell
+python scripts/stage10_mujoco_linear_mpc.py --headless
+```
+
+`--headless` を外すと動作を観察できます。`data/stage10/linear_mpc/` に `linear_mpc_log.csv`、`metrics.json` と 2 枚のグラフが保存されます。実験ごとに保存先を変えるには `--output-dir` を指定します。
+
+![5 秒間の関節角度と追従誤差の絶対値](assets/readme/linear-mpc.png)
+
+左図はシミュレーションでの関節角度です。右図は追従誤差の絶対値を対数軸で示し、4 秒以降の網掛け部分で姿勢保持中の微小な変化を確認できます。
+
+| 指標 | 計測値 |
+| :--- | ---: |
+| 全関節での最大絶対誤差 | 0.0484° |
+| 各関節の RMSE の最大値 | 0.00351° |
+| OSQP の平均求解時間 | 0.129 ms |
+| `mpc.solve()` の平均処理時間 | 1.619 ms |
+| 報告された制約違反量の最大値 | 0 |
+
+ローカルでのシミュレーション 1 回分、250 サンプルの結果です。最大絶対誤差と最大 RMSE はいずれも `shoulder_lift` で記録しました。処理時間は実行環境に依存し、画面更新を含みません。
+
+実験用の[非線形運動学 MPC](src/so101/control/mpc/nonlinear_kinematic_mpc.py)には CasADi と、利用者が用意する記号式の順運動学関数が必要です。ステージ 10 のデモは OSQP で線形 MPC を解きます。
+
+<a name="hardware"></a>
+
+## 実機のフィードバック
+
+サーボの計測には [LeRobot の収集スクリプト](scripts/stage6_collect_servo_feedback.py)でポートとモータ ID を設定し、実機に合わせて[エンコーダの対応関係](config/hardware_mapping.py)を校正します。[解析スクリプト](scripts/stage6_analyze_hardware_feedback.py)の `CSV_PATH` を指定すると、電流や負荷の値を推定重力トルクと比較できます。実機の制限値はシミュレーション用とは別に確認してください。
+
+## 動作確認
+
+```powershell
+pytest tests -q
+```
+
+[テスト](tests/)は運動学、軌道・動作計画、動力学、重力補償、アドミッタンス、インピーダンス、速度レベル QP を対象としています。2026-12-16 に **52 件すべてが合格** しました。MPC の統合動作は上記のステージ 10 で別途確認しています。
+
+---
+
+ロボットモデルとメッシュは [TheRobotStudio / SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100) を使用しています。冒頭の画像は MuJoCo でレンダリングしました。
