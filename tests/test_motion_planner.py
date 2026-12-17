@@ -238,6 +238,21 @@ def test_movej_trapezoidal(planner):
 # 5. MoveL 测试
 # ==================================================
 
+def test_movel_near_elbow_limit(robot, planner):
+    # 无权重的逆解会反复向 J3 上限外更新，在直线前段停止收敛。
+    start = np.deg2rad([4, -97, 92, 43, -90])
+    target = robot.forward_kinematics(np.deg2rad([0, -6, 21, 56, -99]))["position"]
+    trajectory = planner.movel(
+        start, target, dt=0.02,
+        joint_velocity_limits=DEMO_VELOCITY_LIMITS,
+        joint_acceleration_limits=DEMO_ACCELERATION_LIMITS,
+        joint_jerk_limits=DEMO_JERK_LIMITS,
+    )
+    assert np.all(trajectory.q >= planner.lower_limits)
+    assert np.all(trajectory.q <= planner.upper_limits)
+    assert trajectory.metadata["max_cartesian_error"] < 1e-4
+
+
 def test_movel_cartesian_line(
     robot,
     planner

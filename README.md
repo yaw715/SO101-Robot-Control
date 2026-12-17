@@ -56,7 +56,7 @@ Each MuJoCo script selects its [scene](#scenes) automatically. Run the scripts f
 | 08 | Impedance control maps Cartesian restoring forces to joint torques | [Model](scripts/stage8_impedance_basic_demo.py) · [MuJoCo](scripts/stage8_mujoco_impedance.py) |
 | 09 | Track an XY Lissajous curve with joint and workspace constraints | [Velocity QP](scripts/stage9_mujoco_qp_velocity.py) |
 | 10 | Track a quintic joint trajectory over a rolling prediction horizon | [Linear MPC](scripts/stage10_mujoco_linear_mpc.py) |
-| 11 | Preview, simulate and execute five-axis MoveJ with four trajectory profiles | [MoveJ GUI](#hardware) |
+| 11 | Preview and run MoveJ (four profiles) or MoveL (straight-line XYZ) | [MoveJ / MoveL GUI](#hardware) |
 
 **Source map** · [Kinematics](src/so101/model/pinocchio_model.py) → [Trajectory profiles](src/so101/planning/) → [Motion planner](src/so101/motion/motion_planner.py) → [Dynamics](src/so101/dynamics/) → [Controllers](src/so101/control/)
 
@@ -161,14 +161,28 @@ The experimental [nonlinear kinematic MPC](src/so101/control/mpc/nonlinear_kinem
 
 <a name="hardware"></a>
 
-## MoveJ workbench and hardware feedback
+## MoveJ / MoveL workbench and hardware feedback
 
 ```powershell
 python -m pip install PySide6
-python scripts/stage11_movej.py
+python scripts/stage11_motion_workbench.py
 ```
 
-The [workbench](scripts/stage11_movej.py) embeds MuJoCo. Preview five joint targets using sliders or numeric inputs, choose an S-curve, trapezoidal, cubic or quintic profile and press **仅仿真执行** (Simulate). Playback starts at zero or the last synchronized pose. The cyan trace follows the tool. Preview and simulation do not access the serial port.
+The [workbench](scripts/stage11_motion_workbench.py) embeds MuJoCo. Preview five joint targets using sliders or numeric inputs, choose an S-curve, trapezoidal, cubic or quintic profile and press **仅仿真执行** (Simulate). Playback starts at zero or the last synchronized pose. The cyan trace follows the tool. Preview and simulation do not access the serial port.
+
+**Choose a motion mode**
+
+MoveJ targets the five joint angles. MoveL uses an S-curve for straight segments between tool positions derived from the sliders or saved waypoints. By default only XYZ is constrained. Check **约束末端姿态** to interpolate orientation from the start to the target of each segment. If the five-axis arm cannot follow the full pose, planning fails without falling back to XYZ.
+
+Full-pose MoveL uses 1 mm position and 2.5° orientation tolerances for both waypoint IK and final path checks.
+
+XYZ MoveL reduces outward joint motion within 10° of a limit. If IK fails, the error identifies the path sample and any joints within 1° of a limit.
+
+**Save and replay waypoints**
+
+Set the joint angles, select slot 1–5 and click **保存目标** (Save) or **覆盖目标** (Overwrite). The workbench restores waypoints from `config/local/movej_points.json` on startup. Clicking a waypoint previews it without moving the arm. Editing a joint also returns to single-target mode.
+
+Check **按编号连续执行** and choose **连续仿真执行** (Simulate sequence) or **真机连续执行** (Run sequence on hardware). The arm visits occupied slots once in ascending order, reaching each target before starting the next segment with the same planner. Press Stop to cancel the rest of the sequence.
 
 ### Connect five STS3215 motors
 
@@ -190,7 +204,7 @@ Edit the local copy of the [template](config/movej.example.json) at `config/loca
 | `min_counts`, `max_counts` | Verified single-turn range without wraparound, each endpoint less than 2048 counts from the reference |
 | `velocity_deg_s`, `acceleration_deg_s2`, `jerk_deg_s3` | Per-axis hardware planning limits in °/s, °/s² and °/s³. Ideal trapezoids have discontinuous acceleration at switching points |
 
-Read the pose, verify it against the arm and simulate first. One click on **真机执行** (Run on arm) starts [preflight checks](src/so101/hardware/movej.py) and motion without a confirmation dialog. The controller compares feedback with the last command every 20 ms nominally. If the next point would lead by more than 5°, all five axes wait up to 0.5 s. A timeout or a measured error above 5° against the last command stops the move. Completion requires stationary motors within 1° of each target.
+Read the pose, verify it against the arm and simulate first. One click on **真机执行** (Run on arm) starts [preflight checks](src/so101/hardware/movej.py) and motion without a confirmation dialog. The controller compares feedback with the last command every 20 ms nominally. If the next point would lead by more than 5°, all five axes wait up to 0.5 s. A timeout or a measured error above 5° against the last command stops the move. The arm has 4 s to settle. All five motors must report stopped and stay within `goal_tolerance_deg` of the transmitted encoder targets for 0.1 s. The default is 1° for single moves and every waypoint, including the last.
 
 **停止真机运动** (Stop) interrupts streaming and attempts to hold the measured pose. Torque stays enabled on exit. Keep a physical power cutoff accessible in case communication fails. Kinematic playback does not check collisions.
 
@@ -204,7 +218,7 @@ For servo measurements, configure the port and motor IDs in the [LeRobot collect
 pytest tests -q
 ```
 
-The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP and MoveJ on a simulated bus. **67 tests passed** on 2026-12-16. The Stage 10 run above checks the MPC integration separately.
+The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP and MoveJ and MoveL on a simulated bus. **78 tests passed** on 2026-12-17. The Stage 10 run above checks the MPC integration separately.
 
 ---
 

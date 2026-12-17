@@ -83,6 +83,48 @@ def run(config, monkeypatch):
     return execute, cancel
 
 
+def test_movel_tracks_xyz_on_bus(run, config):
+    execute, _ = run
+    bus = FakeBus()
+    goal = (8, 0, 0, 0, 10)
+    assert execute(bus, method=movej.MOVEL, goal=goal)
+    robot = SO101PinocchioModel(URDF_PATH)
+    origin = robot.forward_kinematics(np.zeros(5))["position"]
+    target = robot.forward_kinematics(np.deg2rad(goal))["position"]
+    path = np.array([robot.forward_kinematics(config.decode(raw))["position"]
+                     for raw in bus.writes])
+    direction = (target - origin) / np.linalg.norm(target - origin)
+    assert np.max(np.linalg.norm(np.cross(path - origin, direction), axis=1)) < 0.001
+    assert np.linalg.norm(path[-1] - target) < 0.001
+
+
+def test_movel_pose_on_bus(run, config):
+    execute, _ = run
+    bus = FakeBus()
+    goal = (0, 0, 0, 0, 8)
+    assert execute(bus, method=movej.MOVEL_POSE, goal=goal)
+    robot = SO101PinocchioModel(URDF_PATH)
+    target = robot.forward_kinematics(np.deg2rad(goal))
+    actual = robot.forward_kinematics(config.decode(bus.writes[-1]))
+    assert np.linalg.norm(actual["position"] - target["position"]) < 0.001
+    assert np.linalg.norm(actual["rotation"] - target["rotation"]) < 0.005
+
+
+@pytest.mark.parametrize("method, solver", [(movej.MOVEL, "movel"), (movej.MOVEL_POSE, "movel_pose")])
+def test_movel_failed_ik_never_enables_bus(run, monkeypatch, method, solver):
+    execute, _ = run
+    bus = FakeBus()
+
+    def fail_ik(*args, **kwargs):
+        raise RuntimeError("IK failed")
+
+    monkeypatch.setattr(SO101MotionPlanner, solver, fail_ik)
+    with pytest.raises(RuntimeError, match="IK failed"):
+        execute(bus, method=method)
+    assert not bus.writes
+    assert not bus.registers["Torque_Enable"].any()
+
+
 @pytest.mark.parametrize("method", ["cubic", "quintic", "trapezoidal", "s_curve"])
 def test_execute(run, config, method):
     bus = FakeBus()
@@ -171,6 +213,79 @@ def test_delayed_feedback_slows_trajectory(run, config, method, monkeypatch):
     assert np.any(np.diff([p for p in progress if p < 1]) == 0)
     assert np.max(np.abs(np.diff(np.array(bus.writes), axis=0))) <= 12
     assert abs(np.rad2deg(config.decode(bus.registers["Present_Position"])[0]) - 40) < .1
+
+
+def test_arrival_compares_with_sent_counts(run, config, monkeypatch):
+    execute, _ = run
+    bus = FakeBus()
+    goal = [0, -97.6, 0, 0, 0]
+    final = config.encode(np.deg2rad(goal))
+    write = bus.sync_write
+
+    def offset(name, values, *, normalize):
+        write(name, values, normalize=normalize)
+        if np.array_equal(bus.writes[-1], final):
+            # 11 counts = 0.967° from the command but 1.008° from the floating target.
+            bus.registers["Present_Position"] = final - [0, 11, 0, 0, 0]
+
+    monkeypatch.setattr(bus, "sync_write", offset)
+    assert execute(bus, goal=goal)
+    assert execute(bus, goal=[0, -93, 0, 0, 0])
+
+
+@pytest.mark.parametrize("tolerance, counts, reached", [(1, 24, False), (2.5, 24, True), (2.5, 29, False)])
+def test_stationary_elbow_error(run, config, monkeypatch, tolerance, counts, reached):
+    execute, _ = run
+    bus = FakeBus()
+    goal = [0, 0, 27.8, 0, 0]
+    config.goal_tolerance = np.deg2rad(tolerance)
+    final = config.encode(np.deg2rad(goal))
+    write = bus.sync_write
+
+    def offset(name, values, *, normalize):
+        write(name, values, normalize=normalize)
+        if np.array_equal(bus.writes[-1], final):
+            bus.registers["Present_Position"] = final + [0, 0, counts, 0, 0]
+
+    monkeypatch.setattr(bus, "sync_write", offset)
+    if reached:
+        assert execute(bus, goal=goal)
+        assert execute(bus, goal=[0, 0, 17.3, 0, 0])
+        return
+    with pytest.raises(RuntimeError, match=r"到位超时.*五轴已停.*J3.*27\.77°") as exc:
+        execute(bus, goal=goal)
+    if counts == 24:
+        assert "29.88°，偏差 2.11°" in str(exc.value)
+    np.testing.assert_array_equal(bus.writes[-1], bus.registers["Present_Position"])
+
+
+def test_slow_settling_before_next_waypoint(run):
+    execute, _ = run
+    bus = FakeBus()
+    samples = 0
+
+    def settle(q, fraction):
+        nonlocal samples
+        if fraction == 1:
+            samples += 1
+            bus.registers["Moving"][1] = int(samples < 115)
+
+    assert execute(bus, feedback=settle)
+    assert samples >= 115
+    assert execute(bus, goal=[10, 5, 0, 0, 0])
+
+
+def test_moving_flag_timeout_identifies_axis(run):
+    bus = FakeBus()
+    execute, _ = run
+
+    def moving(q, fraction):
+        if fraction == 1:
+            bus.registers["Moving"][3] = 1
+
+    with pytest.raises(RuntimeError, match="到位超时.*Moving.*J4"):
+        execute(bus, feedback=moving)
+    np.testing.assert_array_equal(bus.writes[-1], bus.registers["Present_Position"])
 
 
 def test_actual_error_still_stops(run):

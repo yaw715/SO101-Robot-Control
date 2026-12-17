@@ -16,7 +16,11 @@ PERIOD = 0.02
 RESOLUTION = ENCODER_COUNTS_PER_REVOLUTION
 MAX_LAG = np.deg2rad(5)
 GOAL_TOLERANCE = np.deg2rad(1)
+ARRIVAL_TIMEOUT = 4.0
 FOLLOW_TIMEOUT = 0.5
+MOVEL = "movel_s_curve"
+MOVEL_POSE = "movel_full_pose_s_curve"
+LINEAR_METHODS = (MOVEL, MOVEL_POSE)
 
 
 @dataclass
@@ -52,6 +56,43 @@ def plan_movej(planner, start, goal, method, limits):
     )
 
 
+def plan_motion(planner, start, goal, method, limits):
+    """从示教关节角提取目标位置或完整位姿，返回实际求解的关节轨迹。"""
+    if method not in LINEAR_METHODS:
+        return plan_movej(planner, start, goal, method, limits)
+    target = planner.robot.forward_kinematics(goal)
+    origin = planner.robot.forward_kinematics(start)
+    distance = np.linalg.norm(target["position"] - origin["position"])
+    options = dict(
+        dt=PERIOD,
+        joint_velocity_limits=limits.velocity,
+        joint_acceleration_limits=limits.acceleration,
+        joint_jerk_limits=limits.jerk,
+    )
+    if method == MOVEL_POSE:
+        # 位置相同仍可能需要原地旋转。
+        rotation_chord = np.linalg.norm(target["rotation"] - origin["rotation"])
+        angle = 2 * np.arcsin(min(1.0, rotation_chord / np.sqrt(8)))
+        if distance < 1e-9 and angle < 1e-9:
+            return None
+        # 短段过密采样会让连续 IK 重复返回上一解，产生虚高的加加速度。
+        # 按约 2 mm 或 1° 划分几何路径，保留原规划器的误差和关节限值检查。
+        intervals = int(np.clip(np.ceil(max(distance / 0.002, np.rad2deg(angle))), 6, 100))
+        trajectory = planner.movel_pose(
+            start, target["position"], target["rotation"], num_path_points=intervals + 1, **options
+        )
+        if not np.isfinite(trajectory.metadata["max_orientation_error"]):
+            raise ValueError("MoveL 姿态规划误差无效")
+    else:
+        if distance < 1e-4:
+            return None
+        trajectory = planner.movel(start, target["position"], **options)
+    error = trajectory.metadata["max_cartesian_error"]
+    if not np.isfinite(error) or error > 0.001 or not np.isfinite(trajectory.q).all():
+        raise ValueError("MoveL 直线规划误差超过 1 mm 或逆解无效")
+    return trajectory
+
+
 @dataclass
 class ArmConfig:
     port: str
@@ -62,6 +103,7 @@ class ArmConfig:
     lower: np.ndarray
     upper: np.ndarray
     limits: MotionLimits
+    goal_tolerance: float = GOAL_TOLERANCE
 
     @classmethod
     def load(cls, path):
@@ -94,8 +136,11 @@ class ArmConfig:
         rates = [vector(key) for key in ("velocity_deg_s", "acceleration_deg_s2", "jerk_deg_s3")]
         if np.any(np.array(rates) <= 0):
             raise ValueError("运动限值必须为正数")
+        tolerance = values.get("goal_tolerance_deg", float(np.rad2deg(GOAL_TOLERANCE)))
+        if type(tolerance) not in (int, float) or not 0 < tolerance < np.rad2deg(MAX_LAG):
+            raise ValueError("goal_tolerance_deg 必须大于 0° 且小于 5°")
         return cls(port.strip(), ids.tolist(), counts, np.deg2rad(vector("reference_deg")),
-                   signs, lower, upper, MotionLimits(*np.deg2rad(rates)))
+                   signs, lower, upper, MotionLimits(*np.deg2rad(rates)), np.deg2rad(tolerance))
 
     def decode(self, counts):
         if np.any((counts < self.lower) | (counts > self.upper)):
@@ -178,14 +223,29 @@ def tracking_fault(reason, target, measured):
     )
 
 
-def execute_movej(bus, config, planner, goal, method, cancel, confirm, feedback):
+def execute_motion(bus, config, planner, goal, method, cancel, confirm, feedback, *, skip_reached=False):
     """传入 confirm=None 可直接执行。停止或异常时尽力保持实测位置。"""
     check_servos(bus)
     start = read_position(bus, config, planner)
-    config.encode(goal)
-    trajectory = plan_movej(planner, start, goal, method, config.limits)
+    if method not in LINEAR_METHODS:
+        raw_goal = config.encode(goal)
+        if skip_reached and np.array_equal(config.encode(start), raw_goal):
+            feedback(start, 1.0)
+            return not cancel.is_set()
+    trajectory = plan_motion(planner, start, goal, method, config.limits)
+    if trajectory is None:
+        if not skip_reached:
+            if method == MOVEL_POSE:
+                raise ValueError("MoveL 目标位姿与起点相同")
+            raise ValueError("MoveL 末端位移不足 0.1 mm，请调整目标位置")
+        feedback(start, 1.0)
+        return not cancel.is_set()
+    goal = trajectory.q[-1]
     targets = config.encode(trajectory.q)
     if np.array_equal(targets[0], targets[-1]):
+        if skip_reached:
+            feedback(start, 1.0)
+            return not cancel.is_set()
         raise ValueError("目标与当前位置相同")
     if cancel.is_set() or (confirm is not None and not confirm(start, goal, trajectory.duration)):
         return False
@@ -249,8 +309,9 @@ def execute_movej(bus, config, planner, goal, method, cancel, confirm, feedback)
             write_position(bus, targets[index])
             sent = next_q
 
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline:
+        deadline = time.monotonic() + ARRIVAL_TIMEOUT
+        settled_since = None
+        while True:
             if cancel.wait(PERIOD):
                 return False
             current = read_position(bus, config, planner)
@@ -258,13 +319,36 @@ def execute_movej(bus, config, planner, goal, method, cancel, confirm, feedback)
             check_running(bus)
             if np.max(np.abs(sent - current)) > MAX_LAG:
                 raise tracking_fault("跟踪误差超过 5°", sent, current)
-            if np.max(np.abs(current - goal)) <= GOAL_TOLERANCE and not read_register(bus, "Moving").any():
+            moving = np.flatnonzero(read_register(bus, "Moving"))
+            error = np.abs(current - sent)
+            if cancel.is_set():
+                return False
+            now = time.monotonic()
+            within = np.all(error <= config.goal_tolerance)
+            if moving.size or not within:
+                settled_since = None
+            elif settled_since is None:
+                settled_since = now
+            elif now - settled_since >= 0.1:
                 complete = True
                 return True
-        raise tracking_fault("到位超时", sent, current)
+            if now >= deadline:
+                state = "五轴已停"
+                if moving.size:
+                    state = "Moving 未清零 " + "、".join(f"J{i+1}" for i in moving)
+                elif within:
+                    state = "停稳时间不足 0.1 秒"
+                if within:
+                    raise RuntimeError(f"到位超时 · 位置误差已达标 · {state}")
+                tolerance = np.rad2deg(config.goal_tolerance)
+                raise tracking_fault(f"到位超时 · {state} · 容差 {tolerance:g}°", sent, current)
     finally:
         if not complete:
             try:
                 hold_position(bus, config.encode(read_position(bus, config, planner)))
             except Exception as exc:
                 raise RuntimeError(f"无法确认保持位置，请检查真机和供电：{exc}") from exc
+
+
+# 兼容已有 MoveJ 调用方。
+execute_movej = execute_motion

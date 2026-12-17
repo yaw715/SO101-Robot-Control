@@ -56,7 +56,7 @@ python scripts/stage3_mujoco_playback_all.py
 | 08 | 阻抗控制将笛卡尔空间恢复力映射为关节力矩 | [基础模型](scripts/stage8_impedance_basic_demo.py) · [MuJoCo](scripts/stage8_mujoco_impedance.py) |
 | 09 | 在关节和工作空间约束下跟踪 XY 平面李萨如曲线 | [速度级 QP](scripts/stage9_mujoco_qp_velocity.py) |
 | 10 | 滚动优化未来关节速度，跟踪五次多项式轨迹 | [线性 MPC](scripts/stage10_mujoco_linear_mpc.py) |
-| 11 | 使用四种轨迹规划算法预览、仿真和执行五轴 MoveJ | [MoveJ GUI](#hardware) |
+| 11 | 预览、仿真和执行 MoveJ（四种规划算法）或 MoveL（末端直线） | [MoveJ / MoveL GUI](#hardware) |
 
 **源码导航** · [运动学](src/so101/model/pinocchio_model.py) → [轨迹规划](src/so101/planning/) → [运动规划](src/so101/motion/motion_planner.py) → [动力学](src/so101/dynamics/) → [控制器](src/so101/control/)
 
@@ -161,14 +161,28 @@ python scripts/stage10_mujoco_linear_mpc.py --headless
 
 <a name="hardware"></a>
 
-## MoveJ 工作台与实机反馈
+## MoveJ / MoveL 工作台与实机反馈
 
 ```powershell
 python -m pip install PySide6
-python scripts/stage11_movej.py
+python scripts/stage11_motion_workbench.py
 ```
 
-[工作台](scripts/stage11_movej.py)内嵌 MuJoCo。拖动五个滑块或输入角度即可预览目标，选择 S 曲线、梯形速度、三次或五次多项式后点击 **仅仿真执行**。回放从零位或最近同步的实测位置开始，青色轨迹显示末端路径。此过程不访问串口。
+[工作台](scripts/stage11_motion_workbench.py)内嵌 MuJoCo。拖动五个滑块或输入角度即可预览目标，选择 S 曲线、梯形速度、三次或五次多项式后点击 **仅仿真执行**。回放从零位或最近同步的实测位置开始，青色轨迹显示末端路径。此过程不访问串口。
+
+**选择运动模式**
+
+在模型上方切换 **MoveJ** 和 **MoveL**。MoveJ 以五个关节角为目标。MoveL 从滑块或已存点位计算目标位姿，使用 S 曲线沿直线移动，默认仅约束 XYZ。勾选 **约束末端姿态** 后，每段还会从起始姿态插值到目标姿态。五轴机械臂可能无法满足整段位姿约束，规划失败时不会自动改为仅约束 XYZ。
+
+完整位姿 MoveL 的逐点 IK 和最终路径检查均采用 1 mm 位置容差和 2.5° 姿态容差。
+
+仅约束 XYZ 时，逆解会在关节距限位不足 10° 时降低向限位方向的运动权重。若求解失败，提示会标出直线采样序号及距限位不足 1° 的关节。
+
+**保存与连续执行点位**
+
+调好关节角后选择 1–5 号槽位，点击 **保存目标** 或 **覆盖目标**。点位保存在本机 `config/local/movej_points.json`，下次启动自动载入。点击点位只预览目标，手动调节关节也会切回单点模式。
+
+勾选 **按编号连续执行**，点击 **连续仿真执行** 或 **真机连续执行**，即可按编号升序逐点运行一遍，跳过空位。每段使用同一种规划算法，到位后再开始下一段。运行中点击停止可中止剩余动作。
 
 ### 接入五轴 STS3215
 
@@ -190,7 +204,7 @@ if (!(Test-Path config/local/movej.json)) {
 | `min_counts`、`max_counts` | 实测可用单圈范围，端点距参考位均须小于 2048 个计数，不跨零 |
 | `velocity_deg_s`、`acceleration_deg_s2`、`jerk_deg_s3` | 实机各轴规划限值，单位分别为 °/s、°/s²、°/s³。理想梯形速度在切换点无有限加加速度 |
 
-先读取真机位置，核对姿态并仿真。单击 **真机执行** 后，[通信层](src/so101/hardware/movej.py)重新读取起点，检查通过即使能并运动，无二次弹窗。名义周期为 20 ms。若下一点相对实测位置的偏差将超过 5°，五轴同步等待，最长 0.5 秒。等待超时或实测位置与上一条已发指令偏差超过 5° 时中止。各轴误差在 1° 以内且停止运动后判定到位。
+先读取真机位置，核对姿态并仿真。单击 **真机执行** 后，[通信层](src/so101/hardware/movej.py)重新读取起点，检查通过即使能并运动，无二次弹窗。名义周期为 20 ms。若下一点相对实测位置的偏差将超过 5°，五轴同步等待，最长 0.5 秒。等待超时或实测位置与上一条已发指令偏差超过 5° 时中止。最后一帧发出后最多等待 4 秒。五轴须连续 0.1 秒报告停止，且与实际下发的编码器目标偏差均在 `goal_tolerance_deg` 以内。默认值为 1°，适用于单点和连续执行的所有点位（含终点）。
 
 **停止真机运动** 会中止轨迹并尝试保持实测位置。退出时保留扭矩。通信中断时软件无法保证停机，请确保可直接切断驱动电源。仿真采用运动学回放，不检查碰撞。
 
@@ -204,7 +218,7 @@ if (!(Test-Path config/local/movej.json)) {
 pytest tests -q
 ```
 
-[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗、速度级 QP 和模拟总线 MoveJ。2026-12-16 验证时 **67 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
+[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗、速度级 QP 和模拟总线 MoveJ 与 MoveL。2026-12-17 验证时 **78 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
 
 ---
 

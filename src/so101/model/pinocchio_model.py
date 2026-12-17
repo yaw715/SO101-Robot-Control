@@ -600,6 +600,20 @@ class SO101PinocchioModel:
                 error
             )
 
+            # 接近限位时逐渐降低向外运动的权重，让其余关节承担位移。
+            # 重分配后其他轴可能反向，逐轴更新权重，下一次 IK 迭代重新判断。
+            weights = np.ones_like(q)
+            for _ in range(len(q)):
+                margin = np.where(dq > 0, self.upper_limits - q, q - self.lower_limits)
+                available = np.clip(margin / np.deg2rad(10), 0.0, 1.0)
+                if np.all(available >= weights):
+                    break
+                weights = np.minimum(weights, available)
+                weighted_jt = weights[:, None] ** 2 * J.T
+                dq = weighted_jt @ np.linalg.solve(
+                    J @ weighted_jt + current_damping**2 * np.eye(3), error
+                )
+
             # 6. 限制单次关节增量
             dq_norm = np.linalg.norm(dq)
 
@@ -703,6 +717,7 @@ class SO101PinocchioModel:
         damping=0.02,
         max_joint_step=0.10,
         orientation_length_scale=0.05,
+        refinement_steps=0,
     ):
         """
         完整位姿逆运动学。
@@ -747,6 +762,9 @@ class SO101PinocchioModel:
 
             orientation_length_scale:
                 姿态误差的特征长度，单位 m/rad。
+
+            refinement_steps:
+                初值已满足容差时仍尝试的优化步数，避免连续轨迹重复采样上一解。
 
         返回：
             {
@@ -944,6 +962,7 @@ class SO101PinocchioModel:
         # ==========================================
 
         current_damping = damping
+        feasible_q = None
 
         success = False
 
@@ -975,11 +994,12 @@ class SO101PinocchioModel:
                 position_error <= position_tolerance
                 and orientation_error <= orientation_tolerance
             ):
-
-                success = True
-
-                message = "Full pose IK converged"
-
+                if iteration > refinement_steps or iteration == max_iterations:
+                    break
+                feasible_q = q.copy()
+            elif feasible_q is not None:
+                # 综合误差下降时，单项误差仍可能越界，保留已满足两项约束的解。
+                q = feasible_q
                 break
 
             # --------------------------------------

@@ -1,5 +1,6 @@
 {
   "port": "COM4",
+  "goal_tolerance_deg": 1.0,
   "motor_ids": [1, 2, 3, 4, 5],
   "reference_counts": [null, null, null, null, null],
   "reference_deg": [null, null, null, null, null],

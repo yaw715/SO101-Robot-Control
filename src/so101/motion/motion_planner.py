@@ -606,11 +606,14 @@ class SO101MotionPlanner:
 
             if not ik_result["success"]:
 
+                q_failed = ik_result["q"]
+                clearance = np.minimum(q_failed - self.lower_limits, self.upper_limits - q_failed)
+                near = ", ".join(f"J{i+1}" for i in np.flatnonzero(clearance < np.deg2rad(1)))
                 raise RuntimeError(
                     "MoveL geometry IK failed. "
                     f"Waypoint: {i}/{num_path_points - 1}, "
-                    f"Position error: "
-                    f"{ik_result['error']:.8f} m"
+                    f"Position error: {ik_result['error'] * 1000:.4f} mm"
+                    + (f" · 接近限位 {near}" if near else "")
                 )
 
             q_current = ik_result["q"]
@@ -1073,8 +1076,8 @@ class SO101MotionPlanner:
         joint_jerk_limits=None,
 
         # IK 参数
-        ik_position_tolerance=1e-4,
-        ik_orientation_tolerance=1e-3,
+        ik_position_tolerance=1e-3,
+        ik_orientation_tolerance=np.deg2rad(2.5),
         ik_orientation_length_scale=0.05,
         max_ik_iterations=300,
 
@@ -1085,8 +1088,8 @@ class SO101MotionPlanner:
         max_time_scaling_iterations=12,
 
         # 最终路径误差限制
-        path_position_tolerance=2e-4,
-        path_orientation_tolerance=2e-3,
+        path_position_tolerance=1e-3,
+        path_orientation_tolerance=np.deg2rad(2.5),
     ):
         """
         完整位姿 MoveL。
@@ -1375,6 +1378,7 @@ class SO101MotionPlanner:
                 position_tolerance=ik_position_tolerance,
 
                 orientation_tolerance=ik_orientation_tolerance,
+                refinement_steps=2,
 
                 orientation_length_scale=(
                     ik_orientation_length_scale
