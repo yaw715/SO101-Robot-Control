@@ -58,6 +58,7 @@ Each MuJoCo script selects its [scene](#scenes) automatically. Run the scripts f
 | 10 | Track a quintic joint trajectory over a rolling prediction horizon | [Linear MPC](scripts/stage10_mujoco_linear_mpc.py) |
 | 11 | Preview and run MoveJ (four profiles) or MoveL (straight-line XYZ) | [MoveJ / MoveL GUI](#hardware) |
 | 12 | Position-loop gravity assistance and hand guiding | [CLI](scripts/stage12_gravity_comp.py) |
+| 13 | Sensorless 3D admittance from joint feedback | [CLI](scripts/stage13_admittance.py) |
 
 **Source map** · [Kinematics](src/so101/model/pinocchio_model.py) → [Trajectory profiles](src/so101/planning/) → [Motion planner](src/so101/motion/motion_planner.py) → [Dynamics](src/so101/dynamics/) → [Controllers](src/so101/control/)
 
@@ -229,6 +230,44 @@ Wait for “可拖动”. Each joint follows after 0.8° displacement and holds 
 
 The [STS position loop](https://ftservo.github.io/ftservo-wiki/reference/parameter/memory-sts/) uses an offset of `gain × g(q) / K` with a correction for resting position error. Defaults are `--gain 0.6`, `--max-offset 2` and `--deadband 0.8` (angles in degrees). The J1–J5 values in `--stiffness 16 16 16 16 16` are uncalibrated stiffness estimates in N·m/rad. PID registers stay unchanged. If the arm drifts or oscillates, support it and stop before reducing gain.
 
+### Stage 13 · Sensorless admittance
+
+Use the Stage 12 camera model, calibration and FT-SCS connection. Close other serial clients. With the arm enabled and stationary, monitor estimated base-frame XYZ force in read-only mode. Leave the tool unloaded during zeroing.
+
+```powershell
+python scripts/stage13_admittance.py --seconds 5
+```
+
+**This command enables the five motors and sends position targets.** Clear the workspace, remove payloads and keep a physical power cutoff accessible. Wait for “导纳已启动”, gently push the tool, then release. The reference decelerates toward rest. Ctrl+C or the time limit stops transmission and leaves the last target and motor enable state in place. Stop on drift or oscillation. Software cannot guarantee a stop after communication loss.
+
+```powershell
+python scripts/stage13_admittance.py --run --seconds 10
+```
+
+The [controller](src/so101/control/arm_admittance.py) estimates force from servo position error, gravity and the Jacobian. Friction, lag, inertia and contact elsewhere on the arm distort the estimate. Do not use it for force measurement or collision protection. Defaults are 0.35 kg mass, 5 N·s/m damping and zero virtual stiffness. The default reference speed limit is 120 mm/s. `--stiffness` sets estimated joint stiffness (16 N·m/rad per axis). If resting estimates approach `--deadband` (0.16 N), re-zero or increase the deadband. Omit `--seconds` for continuous operation. Release and reversal use the model’s natural damping.
+
+`--j1-follow 45` sets base assistance independently. Above 20/s, the J1 deadband is 0.09° instead of 0.13°. Use `--j1-follow 18` for the previous response. `--follow 18` sets J2–J5 assistance with a 0.13° deadband. `--follow 0` disables all joint assistance. The force deadband applies only to XYZ. The console shows J1 deflection separately. Without encoder motion the controller cannot detect a push. The small-signal gain applies to the first 0.2° beyond the J1 deadband. Further increments use at most 30/s. When all J2–J4 residuals stay within 0.4° for 0.24 s, their input is suppressed while natural damping continues. Fresh deflection can resume tracking. Sustained light pushes may be suppressed and larger biases may still cause drift.
+
+Stage 13 has no fixed radius around the starting pose. Leave room for continuous motion and accumulated drift. `--speed-mm-s` accepts up to 200 mm/s. Absolute joint limits and the 5° tracking error guard remain active. During motion, the console reports reference speed and the percentage of cycles that hit the Cartesian speed, joint speed or joint acceleration limit since the last report. Multiple limits can apply in one cycle. In `config/local/movej.json`, optional five-axis arrays `admittance_velocity_deg_s` and `admittance_acceleration_deg_s2` override the shared rates only for Stage 13. Missing arrays inherit the shared values. Stage 13 caps them at 40°/s and 120°/s².
+
+**Optional lower servo gains**
+
+For high breakaway resistance, try a short unloaded run with room to move, support available and a physical power cutoff within reach. The arm may sag when gains drop or rebound on restoration. Let zeroing finish before pushing and release the tool before the trial ends.
+
+```powershell
+python scripts/stage13_admittance.py --run --soft-servos --seconds 10
+```
+
+`--run --soft-j1` temporarily sets only J1 P/D to 8/24 and requires J1 P/D/I of 16/32/0 and lock 1. It cannot be combined with `--soft-servos`. `--run --soft-servos` changes all five axes. It requires P/D/I of 16/32/0 and [STS lock](https://ftservo.github.io/ftservo-wiki/reference/parameter/memory-sts/) 1 on all five axes. It requests P/D of 10/26 on J2 and J3 and 8/24 elsewhere. I and the lock remain unchanged. Estimated stiffness scales with P and the requested sampling interval is 10 ms. The program attempts to restore and verify each axis on exit. If disconnected or forcibly terminated, support the arm, cycle power and verify gains before reuse.
+
+**Velocity assistance and experimental base damping**
+
+An alpha-beta observer combines position with signed speed from address 58 using the measured sample interval. The program reads phase bit 2 at address 18 per axis and smooths quantized samples including zeros. Assistance requires motion in the direction of joint assistance and adds at most half its magnitude. `--velocity-gain` defaults to 0.2, accepts 0–0.35 and disables the extra term at zero. Velocity alone cannot initiate motion.
+
+`--run --j1-damping` excludes both soft gain options. After five-axis position hold and tare, only J1 switches to torque setting 2, preserving register 48. The base has no active hold or commanded speed cap while guided by hand. J2–J5 retain position admittance and the 5° tracking guard. Position, speed and fault checks remain on all axes.
+
+Support the unloaded arm and clear the base sweep. Stop base motion before exiting. The program attempts to align and verify the J1 target before restoring position hold. If restoration is unconfirmed, disconnected or interrupted, support the arm and check the mode and target before enabling or restarting.
+
 ### Servo feedback analysis
 
 For servo measurements, configure the port and motor IDs in the [LeRobot collector](scripts/stage6_collect_servo_feedback.py). Calibrate the [encoder mapping](config/hardware_mapping.py) for your arm, then set `CSV_PATH` in the [analysis script](scripts/stage6_analyze_hardware_feedback.py) to compare current and load readings with estimated gravity torque. Use hardware-specific limits for physical experiments.
@@ -239,7 +278,7 @@ For servo measurements, configure the port and motor IDs in the [LeRobot collect
 pytest tests -q
 ```
 
-The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP and MoveJ and MoveL on a simulated bus. **92 tests passed** on 2026-12-17. The Stage 10 run above checks the MPC integration separately.
+The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP and MoveJ and MoveL on a simulated bus. **138 tests passed** on 2026-12-17. The Stage 10 run above checks the MPC integration separately.
 
 ---
 

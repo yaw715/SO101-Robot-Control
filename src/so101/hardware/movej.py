@@ -106,7 +106,7 @@ class ArmConfig:
     goal_tolerance: float = GOAL_TOLERANCE
 
     @classmethod
-    def load(cls, path):
+    def load(cls, path, *, rate_prefix=""):
         values = json.loads(path.read_text(encoding="utf-8-sig"))
 
         def vector(key, integer=False):
@@ -133,7 +133,9 @@ class ArmConfig:
             raise ValueError("请检查参考计数及单圈上下限")
         if np.any(np.maximum(counts - lower, upper - counts) >= RESOLUTION / 2):
             raise ValueError("标定范围距参考位必须小于半圈")
-        rates = [vector(key) for key in ("velocity_deg_s", "acceleration_deg_s2", "jerk_deg_s3")]
+        # 专用限值只对显式请求该前缀的控制器生效，旧配置按轴组回退到通用值。
+        rates = [vector(rate_prefix + key if rate_prefix + key in values else key)
+                 for key in ("velocity_deg_s", "acceleration_deg_s2", "jerk_deg_s3")]
         if np.any(np.array(rates) <= 0):
             raise ValueError("运动限值必须为正数")
         tolerance = values.get("goal_tolerance_deg", float(np.rad2deg(GOAL_TOLERANCE)))

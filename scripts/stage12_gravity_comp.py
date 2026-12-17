@@ -10,23 +10,15 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
-from config.robot_config import ARM_JOINT_NAMES, CAMERA_URDF_PATH
+from config.robot_config import CAMERA_URDF_PATH
 from so101.control.gravity_assist import GravityAssist
 from so101.dynamics import SO101Dynamics
-from so101.hardware.movej import ArmConfig, MAX_LAG, PERIOD, tracking_fault
-from so101.hardware.sts3215 import (
-    enable_position, read_bytes, read_counts, read_identity, read_position_state, write_goals,
+from so101.hardware.movej import ArmConfig, PERIOD
+from so101.hardware.position_loop import (
+    checked_target, describe_servos, enable_at_rest, prepare_position, snapshot,
 )
+from so101.hardware.sts3215 import read_counts, write_goals
 from so101.model.pinocchio_model import SO101PinocchioModel
-
-
-def describe_servos(port, config):
-    for name, motor_id in zip(ARM_JOINT_NAMES, config.ids, strict=True):
-        model, major, minor, mode, enabled = read_identity(port, motor_id)
-        print(f"{name:14} ID={motor_id} model={model} firmware={major}.{minor} "
-              f"mode={mode} torque_enable={enabled}")
-        if mode not in (0, 1, 2):
-            raise RuntimeError(f"ID={motor_id} 模式 {mode} 无法确认绝对位置语义")
 
 
 def calculate(dynamics, q):
@@ -46,61 +38,13 @@ def report(dynamics, q):
     print(f"J1-J5 deg [{angles}]  g(q) N·m [{torques}]", flush=True)
 
 
-def bounds(port, config, robot):
-    limits = np.array([np.frombuffer(read_bytes(port, i, 9, 4), dtype="<u2") for i in config.ids])
-    if np.any(limits[:, 0] >= limits[:, 1]) or np.any(limits > 4095):
-        raise ValueError("需要有效的单圈舵机限位")
-    low = np.maximum(config.lower, limits[:, 0])
-    high = np.minimum(config.upper, limits[:, 1])
-    if np.any(low >= high):
-        raise ValueError("标定与舵机限位无交集")
-    a, b = config.decode(low), config.decode(high)
-    lower = np.maximum(robot.lower_limits, np.minimum(a, b))
-    upper = np.minimum(robot.upper_limits, np.maximum(a, b))
-    if np.any(lower >= upper):
-        raise ValueError("模型与硬件限位无交集")
-    return lower, upper
-
-
-def snapshot(port, config, lower, upper, expected=None):
-    states = [read_position_state(port, i) for i in config.ids]
-    raw = np.array([s.position for s in states])
-    q = config.decode(raw)
-    if np.any((q < lower) | (q > upper)):
-        raise RuntimeError("实测位置超出限位交集")
-    if expected is not None:
-        if not all(s.enabled for s in states):
-            raise RuntimeError("扭矩使能状态变化")
-        if not np.array_equal([s.goal for s in states], expected):
-            raise RuntimeError("位置指令回读不一致，已停止跟随")
-        sent = config.decode(expected)
-        if np.any(np.abs(q - sent) > MAX_LAG):
-            raise tracking_fault("位置跟踪误差超过 5°", sent, q)
-    return q, states
-
-
 def run_assist(port, config, dynamics, args):
-    lower, upper = bounds(port, config, dynamics.robot)
-    q, states = snapshot(port, config, lower, upper)
-    if any(s.moving for s in states):
-        raise RuntimeError("请先托稳并静止机械臂")
-    # 保留已使能轴的保持指令。未使能轴先将原目标覆盖为实测位置。
-    expected = np.array([s.goal if s.enabled else s.position for s in states])
+    lower, upper, q, states, expected = prepare_position(port, config, dynamics.robot)
     goal = config.decode(expected)
-    if np.any((goal < lower) | (goal > upper) | (np.abs(goal - q) > MAX_LAG)):
-        raise RuntimeError("原位置指令越界或与实测位置偏差过大")
     controller = GravityAssist(q, goal, config.limits.velocity, args.stiffness, args.gain,
                                np.deg2rad(args.max_offset), np.deg2rad(args.deadband))
     report(dynamics, q)
-    off = [i for i, s in zip(config.ids, states) if not s.enabled]
-    if off:
-        write_goals(port, config.ids, expected)
-        check, after = snapshot(port, config, lower, upper)
-        if (not np.array_equal([s.goal for s in after], expected)
-                or np.any(np.abs(check - q) > np.deg2rad(0.3))
-                or any(s.moving for s in after)):
-            raise RuntimeError("使能前目标回读失败或机械臂未静止")
-        enable_position(port, off)
+    enable_at_rest(port, config, lower, upper, q, states, expected)
 
     print("正在平滑加载补偿，请保持静止。Ctrl+C 停止跟随，保留最后的位置指令。")
     start = last = time.perf_counter()
@@ -119,12 +63,7 @@ def run_assist(port, config, dynamics, args):
         command = controller.step(q, gravity, dt)
         # 限制内部参考，避免饱和后仍累积越界目标。
         controller.command = np.clip(command, lower, upper)
-        raw = config.encode(controller.command)
-        target = config.decode(raw)
-        if np.any((target < lower) | (target > upper)):
-            raise RuntimeError("量化后目标越界")
-        if np.any(np.abs(target - q) > MAX_LAG):
-            raise tracking_fault("目标偏差超过 5°", target, q)
+        raw = checked_target(config, lower, upper, q, controller.command)
         if time.perf_counter() - last > 0.1:
             raise RuntimeError("控制周期超时，未发送过期指令")
         if not np.array_equal(raw, expected):

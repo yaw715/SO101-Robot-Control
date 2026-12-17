@@ -58,6 +58,7 @@ python scripts/stage3_mujoco_playback_all.py
 | 10 | 滚动优化未来关节速度，跟踪五次多项式轨迹 | [线性 MPC](scripts/stage10_mujoco_linear_mpc.py) |
 | 11 | 预览、仿真和执行 MoveJ（四种规划算法）或 MoveL（末端直线） | [MoveJ / MoveL GUI](#hardware) |
 | 12 | 位置环近似重力补偿与手动拖动 | [CLI](scripts/stage12_gravity_comp.py) |
+| 13 | 通过位置反馈估算末端外力，实现三维导纳控制 | [CLI](scripts/stage13_admittance.py) |
 
 **源码导航** · [运动学](src/so101/model/pinocchio_model.py) → [轨迹规划](src/so101/planning/) → [运动规划](src/so101/motion/motion_planner.py) → [动力学](src/so101/dynamics/) → [控制器](src/so101/control/)
 
@@ -229,6 +230,44 @@ python scripts/stage12_gravity_comp.py --run --seconds 10
 
 根据 [STS 内存表](https://ftservo.github.io/ftservo-wiki/reference/parameter/memory-sts/) 使用位置模式。补偿偏置为 `gain × g(q) / K`，并结合停稳时的位置偏差修正。默认 `--gain 0.6`、`--max-offset 2`（度）、`--deadband 0.8`（度）。`--stiffness 16 16 16 16 16` 为 J1–J5 等效刚度初估（N·m/rad），没有经过实机标定，不会写入 PID。若有漂移或振荡，先托稳、停止，再降低补偿比例。
 
+### Stage 13 · 无力传感器导纳控制
+
+沿用阶段 12 的相机版模型、五轴标定和 FT-SCS 原生串口。请先关闭其他串口程序。机械臂已使能且静止时，先只读观察基座坐标系 XYZ 的估计外力。调零时不要对末端施力。
+
+```powershell
+python scripts/stage13_admittance.py --seconds 5
+```
+
+**下条命令会使能五轴并写入位置目标。** 首次试验请空载，清空周围空间并准备好独立断电手段。等待“导纳已启动”后轻推末端，松手后观察是否减速停留。Ctrl+C 或计时结束将停止发送，保留最后目标与使能状态。出现漂移或振荡时请停止试验，通信异常时软件无法保证停机。
+
+```powershell
+python scripts/stage13_admittance.py --run --seconds 10
+```
+
+[控制器](src/so101/control/arm_admittance.py) 根据位置环静差、重力模型和雅可比估算外力。摩擦、时延、惯性和非末端接触会影响估计，不能将读数用于测力或碰撞保护。默认虚拟质量 0.35 kg、阻尼 5 N·s/m、虚拟刚度为零。默认参考速度上限为 120 mm/s。`--stiffness` 为五轴等效刚度估计，默认各 16 N·m/rad。若静止读数接近 `--deadband`（默认 0.16 N），先重新调零或增大死区。去掉 `--seconds` 可持续运行。 松手和换向时沿用导纳模型的自然阻尼。
+
+`--j1-follow 45` 单独调节底座辅助增益。超过 20/s 时，J1 死区从 0.13° 降至 0.09°。`--j1-follow 18` 可恢复原响应。`--follow 18` 控制 J2～J5，死区为 0.13°。`--follow 0` 关闭全部关节辅助。外力死区仅影响 XYZ 导纳。终端单独显示 J1 偏转。若推动时编码器没有变化，程序无法识别推力。 J1 死区外前 0.2° 使用小偏转增益，后续增量增益最高 30/s。J2～J4 的补偿后偏转连续 0.24 秒均不超过 0.4° 时，暂停这三轴的残差输入，按自然阻尼减速。新的偏转可恢复响应。持续轻推也可能被当作静差，较大偏差仍可能引起下滑。
+
+Stage 13 可连续拖动，参考轨迹不再受起点半径限制。请为连续运动和可能累积的漂移预留空间。`--speed-mm-s` 最大可设为 200 mm/s。硬件限位、标定限位和 5° 跟踪误差保护仍然有效。 运行时终端显示当前参考速度，以及上次刷新以来触及末端速度、关节速度、关节加速度上限的控制帧占比。同一帧可能触及多项限制。 `config/local/movej.json` 中的 `admittance_velocity_deg_s` 和 `admittance_acceleration_deg_s2` 为可选的五轴数组，仅供 Stage 13 使用。未填写的数组沿用通用配置。程序上限分别为 40°/s 和 120°/s²。
+
+**可选的舵机柔顺档**
+
+若起推阻力大，可在空载、清空工作区且可随时托稳和切断电源的条件下短时试用。降低增益可能造成下垂，恢复时也可能回弹。请在施力前等调零完成，结束前先松手并让机械臂停稳。
+
+```powershell
+python scripts/stage13_admittance.py --run --soft-servos --seconds 10
+```
+
+`--run --soft-j1` 仅临时将 J1 的 P/D 改为 8/24，其余四轴不写入。要求 J1 原 P/D/I 为 16/32/0 且保存锁为 1。不能与 `--soft-servos` 同用。`--run --soft-servos` 调整五轴增益。启动要求五轴 P/D/I 为 16/32/0，且 [STS 保存锁](https://ftservo.github.io/ftservo-wiki/reference/parameter/memory-sts/) 为 1。J2、J3 的 P/D 改为 10/26，其他轴改为 8/24。I 和锁保持不变。按 P 比例估算新刚度，目标采样间隔为 10 ms。退出时逐轴尝试恢复并回读原值。断线或强制结束可能导致恢复失败，请托稳机械臂，断电重启后核对增益再继续。
+
+**速度辅助和 J1 阻尼实验**
+
+α-β 观测器按实际采样周期融合位置和速度。程序按轴读取相位寄存器 18 的 BIT2，解码地址 58 的带方向速度，平滑包括零在内的量化值。仅当观测速度和关节辅助同向时，才附加速度辅助，最多为该轴原辅助量的一半。`--velocity-gain` 默认 0.2，范围 0～0.35，设为 0 可关闭。速度不能单独触发运动。
+
+`--run --j1-damping` 仅用于底座实验，与两个柔顺档互斥。五轴位置保持并调零后，仅 J1 的扭矩开关切到 2，保留地址 48 的原限制。J1 不再主动保持位置，手推速度不受参考限速约束。J2～J5 继续位置导纳及 5° 跟踪保护。全轴仍检查位置、速度和报警。
+
+首次实验请空载并托稳，清空底座旋转范围。退出前先让底座静止。退出时程序尝试对齐 J1 实测角，回读确认后恢复位置环。若未确认恢复、断线或强制退出，托稳机械臂并核对模式和目标，勿直接使能或重跑。
+
 ### 舵机反馈分析
 
 采集舵机数据前，先在 [LeRobot 采集脚本](scripts/stage6_collect_servo_feedback.py)中设置串口和电机 ID，按实机标定[编码器映射](config/hardware_mapping.py)。随后在[分析脚本](scripts/stage6_analyze_hardware_feedback.py)中设置 `CSV_PATH`，对照电流、负载读数与模型估计的重力矩。仿真限值仅用于演示，实机参数需单独确认。
@@ -239,7 +278,7 @@ python scripts/stage12_gravity_comp.py --run --seconds 10
 pytest tests -q
 ```
 
-[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗、速度级 QP 和模拟总线 MoveJ 与 MoveL。2026-12-17 验证时 **92 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
+[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗、速度级 QP 和模拟总线 MoveJ 与 MoveL。2026-12-17 验证时 **138 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
 
 ---
 
