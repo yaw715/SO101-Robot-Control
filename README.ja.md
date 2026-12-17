@@ -57,6 +57,7 @@ python scripts/stage3_mujoco_playback_all.py
 | 09 | 関節と作業空間の制約下で XY 平面のリサージュ曲線に追従 | [速度レベル QP](scripts/stage9_mujoco_qp_velocity.py) |
 | 10 | 有限区間の関節速度を逐次最適化し、5 次多項式軌道に追従 | [線形 MPC](scripts/stage10_mujoco_linear_mpc.py) |
 | 11 | MoveJ（4 種類の軌道）と MoveL（手先の直線移動）のプレビュー、シミュレーション、実行 | [MoveJ / MoveL GUI](#hardware) |
+| 12 | 位置制御による重力補償と手動誘導 | [CLI](scripts/stage12_gravity_comp.py) |
 
 **ソースコード** · [運動学](src/so101/model/pinocchio_model.py) → [軌道生成](src/so101/planning/) → [動作計画](src/so101/motion/motion_planner.py) → [動力学](src/so101/dynamics/) → [制御器](src/so101/control/)
 
@@ -208,6 +209,26 @@ if (!(Test-Path config/local/movej.json)) {
 
 **停止真机运动**（停止）で送信を中断し、実測位置での保持を試みます。終了後もトルクを保持します。通信断に備え、駆動電源を直接遮断できるようにしてください。運動学による再生では衝突を検査しません。
 
+### ステージ 12 · 重力補償
+
+```powershell
+python -m pip install pyserial
+python scripts/stage12_gravity_comp.py --once
+python scripts/stage12_gravity_comp.py --offline-deg 0 -20 40 -20 0
+```
+
+`config/local/movej.json` のポート、ID、校正値を使用し、LeRobot を介さず [FT-SCS](https://ftservo.github.io/ftservo-wiki/reference/protocol/ft-scs/) で型番、ファームウェア、モード、有効状態、位置を読み取ります。`--once` を省略すると Ctrl+C まで連続表示します。オフライン時はシリアルポートを開きません。
+
+ステージ 6 と同じ `so101_new_calib_camera.urdf`（ブラケット 20 g、カメラ 15 g、グリッパー 0 rad）を使います。既定は読み取り専用です。**`--run` で 5 軸を有効化し、目標位置を送信します。** ワークベンチを閉じ、無負荷のアームを支え、周囲の空間と電源遮断手段を確保し、実測値を確認してから短時間試してください。
+
+```powershell
+python scripts/stage12_gravity_comp.py --run --seconds 10
+```
+
+「可拖动」が表示された後、各軸は 0.8° の変位で追従し、約 0.25 秒静止すると新しい基準位置を保持します。連続変位が 30° を超えると停止するため、途中で静止してください。`--seconds 10` を省くと Ctrl+C まで続行します。停止後も最後の目標と通電状態が維持されます。通信障害時の保持は保証できません。
+
+[STS の位置制御](https://ftservo.github.io/ftservo-wiki/reference/parameter/memory-sts/) で `gain × g(q) / K` に静止時の位置偏差を加味します。既定値は `--gain 0.6`、`--max-offset 2`、`--deadband 0.8`（角度は度）です。`--stiffness 16 16 16 16 16` は各軸の未校正の推定剛性（N·m/rad）で、PID は変更しません。ドリフトや振動が生じた場合はアームを支え、停止してからゲインを下げてください。
+
 ### サーボのフィードバック解析
 
 サーボの計測には [LeRobot の収集スクリプト](scripts/stage6_collect_servo_feedback.py)でポートとモータ ID を設定し、実機に合わせて[エンコーダの対応関係](config/hardware_mapping.py)を校正します。[解析スクリプト](scripts/stage6_analyze_hardware_feedback.py)の `CSV_PATH` を指定すると、電流や負荷の値を推定重力トルクと比較できます。実機の制限値はシミュレーション用とは別に確認してください。
@@ -218,7 +239,7 @@ if (!(Test-Path config/local/movej.json)) {
 pytest tests -q
 ```
 
-[テスト](tests/)は運動学、軌道・動作計画、動力学、重力補償、アドミッタンス、インピーダンス、速度レベル QP、模擬バス上の MoveJ と MoveL を対象としています。2026-12-17 に **78 件すべてが合格** しました。MPC の統合動作は上記のステージ 10 で別途確認しています。
+[テスト](tests/)は運動学、軌道・動作計画、動力学、重力補償、アドミッタンス、インピーダンス、速度レベル QP、模擬バス上の MoveJ と MoveL を対象としています。2026-12-17 に **92 件すべてが合格** しました。MPC の統合動作は上記のステージ 10 で別途確認しています。
 
 ---
 

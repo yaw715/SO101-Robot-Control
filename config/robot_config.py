@@ -22,6 +22,7 @@ SO101_MODEL_DIR = (
 )
 
 URDF_PATH = SO101_MODEL_DIR / "so101_new_calib.urdf"
+CAMERA_URDF_PATH = SO101_MODEL_DIR / "so101_new_calib_camera.urdf"
 
 MJCF_PATH = SO101_MODEL_DIR / "scene.xml"
 

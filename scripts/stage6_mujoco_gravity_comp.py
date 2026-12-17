@@ -24,12 +24,12 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 # ==================================================
 
 from config.robot_config import (
+    CAMERA_URDF_PATH as URDF_PATH,
     SO101_MODEL_DIR,
     ARM_JOINT_NAMES,
 )
 
 # 此力矩控制场景包含腕部相机及支架，重力补偿需使用相同负载的 URDF。
-URDF_PATH = SO101_MODEL_DIR / "so101_new_calib_camera.urdf"
 MJCF_PATH = SO101_MODEL_DIR / "scene_gravity_comp.xml"
 
 from config.motion_limits import (

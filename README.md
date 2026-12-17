@@ -57,6 +57,7 @@ Each MuJoCo script selects its [scene](#scenes) automatically. Run the scripts f
 | 09 | Track an XY Lissajous curve with joint and workspace constraints | [Velocity QP](scripts/stage9_mujoco_qp_velocity.py) |
 | 10 | Track a quintic joint trajectory over a rolling prediction horizon | [Linear MPC](scripts/stage10_mujoco_linear_mpc.py) |
 | 11 | Preview and run MoveJ (four profiles) or MoveL (straight-line XYZ) | [MoveJ / MoveL GUI](#hardware) |
+| 12 | Position-loop gravity assistance and hand guiding | [CLI](scripts/stage12_gravity_comp.py) |
 
 **Source map** · [Kinematics](src/so101/model/pinocchio_model.py) → [Trajectory profiles](src/so101/planning/) → [Motion planner](src/so101/motion/motion_planner.py) → [Dynamics](src/so101/dynamics/) → [Controllers](src/so101/control/)
 
@@ -208,6 +209,26 @@ Read the pose, verify it against the arm and simulate first. One click on **真�
 
 **停止真机运动** (Stop) interrupts streaming and attempts to hold the measured pose. Torque stays enabled on exit. Keep a physical power cutoff accessible in case communication fails. Kinematic playback does not check collisions.
 
+### Stage 12 · Gravity assistance
+
+```powershell
+python -m pip install pyserial
+python scripts/stage12_gravity_comp.py --once
+python scripts/stage12_gravity_comp.py --offline-deg 0 -20 40 -20 0
+```
+
+Stage 12 uses the port, IDs and calibration in `config/local/movej.json` with direct [FT-SCS reads](https://ftservo.github.io/ftservo-wiki/reference/protocol/ft-scs/). It prints the model, firmware, mode, enable state and positions without LeRobot. Omit `--once` to monitor until Ctrl+C. Offline mode never opens a serial port.
+
+Stage 6 and Stage 12 share `so101_new_calib_camera.urdf` (20 g mount, 15 g camera, gripper at 0 rad). The default is read-only. **`--run` enables all five drives and sends position targets.** Close the workbench, support the unloaded arm, clear its workspace, keep a power cutoff accessible and verify the readings before a short trial.
+
+```powershell
+python scripts/stage12_gravity_comp.py --run --seconds 10
+```
+
+Wait for “可拖动”. Each joint follows after 0.8° displacement and holds its new reference after about 0.25 s at rest. Pause between movements to stay below the 30° continuous travel guard. Omit `--seconds 10` to continue until Ctrl+C. Stopping leaves the last targets and drives enabled. A communication fault can prevent holding.
+
+The [STS position loop](https://ftservo.github.io/ftservo-wiki/reference/parameter/memory-sts/) uses an offset of `gain × g(q) / K` with a correction for resting position error. Defaults are `--gain 0.6`, `--max-offset 2` and `--deadband 0.8` (angles in degrees). The J1–J5 values in `--stiffness 16 16 16 16 16` are uncalibrated stiffness estimates in N·m/rad. PID registers stay unchanged. If the arm drifts or oscillates, support it and stop before reducing gain.
+
 ### Servo feedback analysis
 
 For servo measurements, configure the port and motor IDs in the [LeRobot collector](scripts/stage6_collect_servo_feedback.py). Calibrate the [encoder mapping](config/hardware_mapping.py) for your arm, then set `CSV_PATH` in the [analysis script](scripts/stage6_analyze_hardware_feedback.py) to compare current and load readings with estimated gravity torque. Use hardware-specific limits for physical experiments.
@@ -218,7 +239,7 @@ For servo measurements, configure the port and motor IDs in the [LeRobot collect
 pytest tests -q
 ```
 
-The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP and MoveJ and MoveL on a simulated bus. **78 tests passed** on 2026-12-17. The Stage 10 run above checks the MPC integration separately.
+The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP and MoveJ and MoveL on a simulated bus. **92 tests passed** on 2026-12-17. The Stage 10 run above checks the MPC integration separately.
 
 ---
 

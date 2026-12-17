@@ -57,6 +57,7 @@ python scripts/stage3_mujoco_playback_all.py
 | 09 | 在关节和工作空间约束下跟踪 XY 平面李萨如曲线 | [速度级 QP](scripts/stage9_mujoco_qp_velocity.py) |
 | 10 | 滚动优化未来关节速度，跟踪五次多项式轨迹 | [线性 MPC](scripts/stage10_mujoco_linear_mpc.py) |
 | 11 | 预览、仿真和执行 MoveJ（四种规划算法）或 MoveL（末端直线） | [MoveJ / MoveL GUI](#hardware) |
+| 12 | 位置环近似重力补偿与手动拖动 | [CLI](scripts/stage12_gravity_comp.py) |
 
 **源码导航** · [运动学](src/so101/model/pinocchio_model.py) → [轨迹规划](src/so101/planning/) → [运动规划](src/so101/motion/motion_planner.py) → [动力学](src/so101/dynamics/) → [控制器](src/so101/control/)
 
@@ -208,6 +209,26 @@ if (!(Test-Path config/local/movej.json)) {
 
 **停止真机运动** 会中止轨迹并尝试保持实测位置。退出时保留扭矩。通信中断时软件无法保证停机，请确保可直接切断驱动电源。仿真采用运动学回放，不检查碰撞。
 
+### Stage 12 · 位置环重力辅助
+
+```powershell
+python -m pip install pyserial
+python scripts/stage12_gravity_comp.py --once
+python scripts/stage12_gravity_comp.py --offline-deg 0 -20 40 -20 0
+```
+
+沿用 `config/local/movej.json` 的串口、ID 和标定参数，通过 [FT-SCS 读指令](https://ftservo.github.io/ftservo-wiki/reference/protocol/ft-scs/) 直接读取型号、固件、模式、使能和位置，无需 LeRobot。去掉 `--once` 可连续打印，按 Ctrl+C 退出。离线命令不访问串口。
+
+与阶段 6 共用 `so101_new_calib_camera.urdf`，含 20 g 支架和 15 g 相机，夹爪按 0 rad 计算。默认只读。加上 **`--run` 会使能五轴并写入位置目标**。先关闭工作台、托稳空载机械臂、留出运动空间，确保能直接断电。确认读数与实际姿态一致后再短时试运行。
+
+```powershell
+python scripts/stage12_gravity_comp.py --run --seconds 10
+```
+
+等到显示“可拖动”再轻推，逐轴超过 0.8° 开始跟随，停稳约 0.25 秒后保持新参考。单次连续拖动超过 30° 会停止跟随，长距离请分段停稳。去掉 `--seconds 10` 可持续运行。Ctrl+C 或超时只停止发送，舵机保留最后的目标和使能状态，通信中断时无法保证保持。
+
+根据 [STS 内存表](https://ftservo.github.io/ftservo-wiki/reference/parameter/memory-sts/) 使用位置模式。补偿偏置为 `gain × g(q) / K`，并结合停稳时的位置偏差修正。默认 `--gain 0.6`、`--max-offset 2`（度）、`--deadband 0.8`（度）。`--stiffness 16 16 16 16 16` 为 J1–J5 等效刚度初估（N·m/rad），没有经过实机标定，不会写入 PID。若有漂移或振荡，先托稳、停止，再降低补偿比例。
+
 ### 舵机反馈分析
 
 采集舵机数据前，先在 [LeRobot 采集脚本](scripts/stage6_collect_servo_feedback.py)中设置串口和电机 ID，按实机标定[编码器映射](config/hardware_mapping.py)。随后在[分析脚本](scripts/stage6_analyze_hardware_feedback.py)中设置 `CSV_PATH`，对照电流、负载读数与模型估计的重力矩。仿真限值仅用于演示，实机参数需单独确认。
@@ -218,7 +239,7 @@ if (!(Test-Path config/local/movej.json)) {
 pytest tests -q
 ```
 
-[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗、速度级 QP 和模拟总线 MoveJ 与 MoveL。2026-12-17 验证时 **78 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
+[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗、速度级 QP 和模拟总线 MoveJ 与 MoveL。2026-12-17 验证时 **92 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
 
 ---
 
