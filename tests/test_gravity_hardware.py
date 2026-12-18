@@ -12,6 +12,7 @@ import pytest
 from config.robot_config import ARM_JOINT_NAMES, SO101_MODEL_DIR
 from scripts import stage12_gravity_comp as stage
 from scripts import stage13_admittance as adm
+from scripts import stage14_impedance as imp
 from so101.hardware import sts3215
 from so101.hardware.sts3215 import SOFT_PD, read_counts, read_position_state, temporary_soft_gains
 
@@ -360,6 +361,38 @@ def test_damping_cli_and_velocity_limits():
                     ["--velocity-gain", "0.36"], ["--velocity-gain", "-1"]):
         with pytest.raises(SystemExit):
             adm.arguments(options)
+
+
+@pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize("profile", ["xyz", "joint"])
+def test_impedance_serial_loop(config, monkeypatch, active, profile):
+    port = PositionPort()
+    port.enabled = 1
+    port.goals = port.positions.copy()
+    clock = SimpleNamespace(now=0.)
+
+    def tick(dt):
+        clock.now += dt
+        port.positions[0] = 2048 + int(np.clip((clock.now - 1) * 80, 0, 12))
+
+    monkeypatch.setattr(imp, "time", SimpleNamespace(perf_counter=lambda: clock.now, sleep=tick))
+    args = imp.arguments(["--profile", profile, "--seconds", "0.8"] + (["--run"] if active else []))
+    dynamics = imp.SO101Dynamics(imp.SO101PinocchioModel(imp.CAMERA_URDF_PATH))
+    imp.run(port, config, dynamics, args)
+    if active:
+        assert 2048 < port.goals[0] < port.positions[0]
+        assert all(addr == 42 for addr, _ in port.writes)
+    else:
+        assert not port.writes
+
+
+def test_impedance_invalid_gains_before_enable(config):
+    port = PositionPort()
+    dynamics = imp.SO101Dynamics(imp.SO101PinocchioModel(imp.CAMERA_URDF_PATH))
+    args = imp.arguments(["--run", "--stiffness", "40", "nan", "50"])
+    with pytest.raises(ValueError):
+        imp.run(port, config, dynamics, args)
+    assert not port.writes
 
 
 def test_signed_speed_and_units():

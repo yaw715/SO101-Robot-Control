@@ -59,6 +59,7 @@ python scripts/stage3_mujoco_playback_all.py
 | 11 | MoveJ（4 種類の軌道）と MoveL（手先の直線移動）のプレビュー、シミュレーション、実行 | [MoveJ / MoveL GUI](#hardware) |
 | 12 | 位置制御による重力補償と手動誘導 | [CLI](scripts/stage12_gravity_comp.py) |
 | 13 | 関節角から手先の外力を推定する三次元アドミッタンス制御 | [CLI](scripts/stage13_admittance.py) |
+| 14 | 実機のインピーダンス制御 | [XYZ · Joint](scripts/stage14_impedance.py) · [PWM](scripts/stage14_current_pwm.py) |
 
 **ソースコード** · [運動学](src/so101/model/pinocchio_model.py) → [軌道生成](src/so101/planning/) → [動作計画](src/so101/motion/motion_planner.py) → [動力学](src/so101/dynamics/) → [制御器](src/so101/control/)
 
@@ -268,6 +269,40 @@ python scripts/stage13_admittance.py --run --soft-servos --seconds 10
 
 無負荷でアームを支え、回転範囲を空けてください。終了前に台座を静止させてください。終了時は J1 の目標を実測位置に合わせ、読み戻してから位置保持に戻します。復帰未確認、通信断、強制終了時はアームを支え、モードと目標を確認するまで再有効化や再実行を避けてください。
 
+### ステージ 14 · 実機のインピーダンス制御
+
+#### Run37 · Current PI + PWM
+
+[Run37 移植版](third_party/run37/README.md) は五軸インピーダンス制御、電流 PI 制御、PWM 出力を組み合わせます。起動姿勢を平衡点とし、実機のエンコーダーオフセットとカメラ付きモデルを使用します。上流のモデルによるオフライン再生では、全 161,400 件の PWM 指令が一致しました。
+
+```powershell
+python scripts/stage14_current_pwm.py --profile run37
+```
+
+初回は `--capture-config` で `config/local/current_pwm.json` を作成します。上のコマンドは読み取り専用です。`--run` を追加する前に駆動方向と電流応答を確認し、無負荷のアームを支え、非常時に電源を切れるようにしてください。位置モードでトルクを無効にして開始します。**終了時にトルクが切れ、アームが落下するおそれがあります。**
+
+`--seconds` は既定で 2 秒、範囲は 0.1～200 秒です。無負荷で安定を確認後、手押し試験では `--run --push` を使用できます。速度停止のしきい値は最初の 1 秒が 26°/s、以降は復帰中も 40°/s です。意図しない動きがあれば停止してください。
+
+#### 位置制御 · XYZ と関節インピーダンス
+
+カメラ付きモデルと `config/local/movej.json` を使います。静止時に取得した手先 XYZ を平衡点とし、軽く押して離すとそこに戻ろうとします。読み取り専用では全 5 軸が有効で静止している必要があります。2 番目のコマンドは全軸を有効にして位置指令を送信します。無負荷でアームを支え、復帰経路を空け、独立した電源遮断手段を用意してください。
+
+```powershell
+python scripts/stage14_impedance.py --seconds 5
+python scripts/stage14_impedance.py --run --seconds 10
+```
+
+**関節インピーダンスの選択**。既定の `--profile xyz` はステージ 8 の手先制御です。`--profile joint` は [huowangque の run37 の原理](https://github.com/huowangque/so101-impedance-control/blob/main/docs/control.md) を参考に独自実装しました。押す方向では関節ばねを弱め、復帰中は減衰を抑え、中心近くで戻します。最大変位から戻り始めた後だけ手先補正を加えます。このスクリプトは目標位置を出力します。XYZ ゲインと 3 N の上限は `xyz` 専用です。`joint` の 0.2 N は手先補正のみの上限で、実際の接触力は制限しません。振動があった場合は読み取り専用で安定を確認してから無負荷で短時間試してください。
+
+```powershell
+python scripts/stage14_impedance.py --profile joint --seconds 5
+python scripts/stage14_impedance.py --profile joint --run --seconds 5
+```
+
+ステージ 8 のばね・減衰・零空間姿勢制御を使います。既定値は `--stiffness 40 40 50`（N/m）、`--damping 8 8 10`（N·s/m）、`--servo-stiffness` は各軸 16 N·m/rad です。重力変化を含む要求トルクを最大 2° の追加位置偏差に変換します。3 N は仮想力の上限で、実際の接触力は計測・制限できません。摩擦や剛性誤差、量子化で復帰誤差が残ります。開始位置からの変位と関節角の変化には制限がありません。復帰経路を空けてください。終了後も最後の目標が残ります。
+
+静止時に復帰力を増す補助を削除しました。手先の上下方向に 2 mm 以上の反転が 2 秒以内に 4 回あると指令更新を停止します。最後の目標は保持される場合があります。手動で繰り返し押し引きしても作動します。
+
 ### サーボのフィードバック解析
 
 サーボの計測には [LeRobot の収集スクリプト](scripts/stage6_collect_servo_feedback.py)でポートとモータ ID を設定し、実機に合わせて[エンコーダの対応関係](config/hardware_mapping.py)を校正します。[解析スクリプト](scripts/stage6_analyze_hardware_feedback.py)の `CSV_PATH` を指定すると、電流や負荷の値を推定重力トルクと比較できます。実機の制限値はシミュレーション用とは別に確認してください。
@@ -278,7 +313,7 @@ python scripts/stage13_admittance.py --run --soft-servos --seconds 10
 pytest tests -q
 ```
 
-[テスト](tests/)は運動学、軌道・動作計画、動力学、重力補償、アドミッタンス、インピーダンス、速度レベル QP、模擬バス上の MoveJ と MoveL を対象としています。2026-12-17 に **138 件すべてが合格** しました。MPC の統合動作は上記のステージ 10 で別途確認しています。
+[テスト](tests/)は運動学、軌道・動作計画、動力学、重力補償、アドミッタンス、インピーダンス、速度レベル QP、模擬バス上の MoveJ と MoveL を対象としています。2026-12-18 に **178 件すべてが合格** しました。MPC の統合動作は上記のステージ 10 で別途確認しています。
 
 ---
 

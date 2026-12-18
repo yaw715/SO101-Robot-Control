@@ -15,7 +15,16 @@ class PositionState(NamedTuple):
 
 def read_position_state(port, motor_id, *, damping=False):
     # 33..66 一次读回模式、使能、目标、位置及报警，避免跨帧混用。
-    data = read_bytes(port, motor_id, 33, 34)
+    return _position_state(read_bytes(port, motor_id, 33, 34), motor_id, damping)
+
+
+def read_position_telemetry(port, motor_id):
+    """Read P/D/I, position state, voltage and temperature in one reply."""
+    data = read_bytes(port, motor_id, 21, 46)
+    return _position_state(data[12:], motor_id, False), list(data[:3]), data[41], data[42]
+
+
+def _position_state(data, motor_id, damping):
     if data[0] != 0 or data[32]:
         raise RuntimeError(f"ID={motor_id} 非位置模式或报警，mode={data[0]} status={data[32]}")
     position = int.from_bytes(data[23:25], "little")
@@ -57,6 +66,18 @@ def _sync_write(port, address, size, ids, values):
 
 def write_goals(port, ids, counts):
     _sync_write(port, 42, 2, ids, counts)
+
+
+def write_motion_rates(port, motor_id, *, speed=None, acceleration=None):
+    """Write only the volatile position-mode speed and acceleration registers."""
+    if speed is not None and (type(speed) is not int or not 0 <= speed <= 4095):
+        raise ValueError("invalid position-mode speed count")
+    if acceleration is not None and (type(acceleration) is not int or not 0 <= acceleration <= 254):
+        raise ValueError("invalid position-mode acceleration count")
+    if speed is not None:
+        _sync_write(port, 46, 2, [motor_id], [speed])
+    if acceleration is not None:
+        _sync_write(port, 41, 1, [motor_id], [acceleration])
 
 
 def enable_position(port, ids):

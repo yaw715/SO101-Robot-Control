@@ -59,6 +59,7 @@ Each MuJoCo script selects its [scene](#scenes) automatically. Run the scripts f
 | 11 | Preview and run MoveJ (four profiles) or MoveL (straight-line XYZ) | [MoveJ / MoveL GUI](#hardware) |
 | 12 | Position-loop gravity assistance and hand guiding | [CLI](scripts/stage12_gravity_comp.py) |
 | 13 | Sensorless 3D admittance from joint feedback | [CLI](scripts/stage13_admittance.py) |
+| 14 | Hardware impedance control | [XYZ · Joint](scripts/stage14_impedance.py) · [PWM](scripts/stage14_current_pwm.py) |
 
 **Source map** · [Kinematics](src/so101/model/pinocchio_model.py) → [Trajectory profiles](src/so101/planning/) → [Motion planner](src/so101/motion/motion_planner.py) → [Dynamics](src/so101/dynamics/) → [Controllers](src/so101/control/)
 
@@ -268,6 +269,40 @@ An alpha-beta observer combines position with signed speed from address 58 using
 
 Support the unloaded arm and clear the base sweep. Stop base motion before exiting. The program attempts to align and verify the J1 target before restoring position hold. If restoration is unconfirmed, disconnected or interrupted, support the arm and check the mode and target before enabling or restarting.
 
+### Stage 14 · Hardware impedance control
+
+#### Run37 · Current PI + PWM
+
+The [Run37 port](third_party/run37/README.md) combines five-axis impedance, current PI and PWM output. It uses the startup pose as equilibrium, local encoder offsets and the camera model. Offline replay matched all 161,400 recorded PWM commands. This checks the controller against the original model only.
+
+```powershell
+python scripts/stage14_current_pwm.py --profile run37
+```
+
+For first-time setup, use `--capture-config` to create `config/local/current_pwm.json`. The command above is read-only. Before adding `--run`, verify drive polarity and current feedback, support the unloaded arm and prepare an independent power cutoff. Start in position mode with torque disabled. **Exit disables torque and the arm can drop.**
+
+`--seconds` accepts 0.1–200 s and defaults to 2 s. After a stable unloaded trial, supervised pushing with `--run --push` raises the speed trip threshold from 26°/s to 40°/s after one second, including the return stroke. Stop if the arm moves unexpectedly.
+
+#### Position control · XYZ and joint impedance
+
+The camera model and `config/local/movej.json` are reused. The stationary startup XYZ is the fixed equilibrium. Release after a gentle push to observe the return. Read-only preview requires five enabled, stationary joints. The second command enables the arm and writes position targets. Support the unloaded arm, clear the return path and keep independent power cutoff available.
+
+```powershell
+python scripts/stage14_impedance.py --seconds 5
+python scripts/stage14_impedance.py --run --seconds 10
+```
+
+**Optional joint impedance.** The default `--profile xyz` retains Stage 8 behavior. `--profile joint` independently implements ideas from [huowangque’s run37 design](https://github.com/huowangque/so101-impedance-control/blob/main/docs/control.md). Five joint springs yield during outward motion. Damping decreases mid-return and recovers near center. A virtual tip correction of up to 0.2 N applies only after retreat from peak displacement. This script sends position targets. XYZ gains and the 3 N virtual limit apply only to `xyz`. The 0.2 N bound applies only to the correction term. Neither limits actual contact force. After oscillations, check read-only feedback and stability before any brief unloaded trial.
+
+```powershell
+python scripts/stage14_impedance.py --profile joint --seconds 5
+python scripts/stage14_impedance.py --profile joint --run --seconds 5
+```
+
+Stage 8 supplies spring, damping and nullspace posture terms. Defaults are `--stiffness 40 40 50` in N/m and `--damping 8 8 10` in N·s/m. `--servo-stiffness` estimates each servo at 16 N·m/rad. The torque request including gravity change becomes an extra position offset of at most 2°. The 3 N cap applies only to virtual force. Actual contact force is neither measured nor bounded by it. Friction, stiffness error and quantization can leave a residual offset. Travel relative to startup is unrestricted. Leave the full return path clear. Exit leaves the last target active.
+
+Holding still no longer triggers extra return assistance. Four vertical reversals of at least 2 mm each within two seconds stop further commands. Servos may continue holding the last target. Repeated manual pushes can also trigger this guard.
+
 ### Servo feedback analysis
 
 For servo measurements, configure the port and motor IDs in the [LeRobot collector](scripts/stage6_collect_servo_feedback.py). Calibrate the [encoder mapping](config/hardware_mapping.py) for your arm, then set `CSV_PATH` in the [analysis script](scripts/stage6_analyze_hardware_feedback.py) to compare current and load readings with estimated gravity torque. Use hardware-specific limits for physical experiments.
@@ -278,7 +313,7 @@ For servo measurements, configure the port and motor IDs in the [LeRobot collect
 pytest tests -q
 ```
 
-The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP and MoveJ and MoveL on a simulated bus. **138 tests passed** on 2026-12-17. The Stage 10 run above checks the MPC integration separately.
+The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP and MoveJ and MoveL on a simulated bus. **178 tests passed** on 2026-12-18. The Stage 10 run above checks the MPC integration separately.
 
 ---
 
