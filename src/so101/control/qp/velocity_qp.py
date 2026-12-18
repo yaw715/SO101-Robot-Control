@@ -449,7 +449,14 @@ def build_velocity_qp(
     )
 
 
-def solve_velocity_qp(**kwargs):
+def desired_cartesian_trajectory(t, x_initial):
+    """Stage 9/15 XY reference in metres and metres per second."""
+    omega = 2 * np.pi * np.array([0.2, 0.15, 0.0])
+    amplitude = np.array([0.015, 0.010, 0.0])
+    return x_initial + amplitude * np.sin(omega * t), amplitude * omega * np.cos(omega * t)
+
+
+def solve_velocity_qp(*, polishing=True, **kwargs):
 
     P, q, A, lower, upper = (
         build_velocity_qp(**kwargs)
@@ -466,6 +473,7 @@ def solve_velocity_qp(**kwargs):
         lower=lower,
 
         upper=upper,
+        polishing=polishing,
 
     )
 

@@ -37,6 +37,7 @@ from so101.model.pinocchio_model import (
 )
 
 from so101.control.qp.velocity_qp import (
+    desired_cartesian_trajectory,
     solve_velocity_qp,
     singularity_speed_scale,
 )
@@ -54,56 +55,7 @@ MAX_TASK_SPEED = 0.04
 
 
 # ==================================================
-# 2. 生成期望末端轨迹
-# ==================================================
-
-def desired_cartesian_trajectory(
-    t,
-    x_initial
-):
-
-    omega_x = 2.0 * np.pi * 0.2
-
-    omega_y = 2.0 * np.pi * 0.15
-
-    amplitude_x = 0.015
-
-    amplitude_y = 0.010
-
-    x_ref = x_initial.copy()
-
-    x_ref[0] += (
-        amplitude_x
-        * np.sin(omega_x * t)
-    )
-
-    x_ref[1] += (
-        amplitude_y
-        * np.sin(omega_y * t)
-    )
-
-    xd_ref = np.array([
-
-        amplitude_x
-        * omega_x
-        * np.cos(omega_x * t),
-
-        amplitude_y
-        * omega_y
-        * np.cos(omega_y * t),
-
-        0.0
-
-    ])
-
-    return (
-        x_ref,
-        xd_ref
-    )
-
-
-# ==================================================
-# 3. 限制末端期望速度
+# 3. 限制末端期望速度（期望轨迹与 Stage 15 共用）
 # ==================================================
 
 def clip_norm(

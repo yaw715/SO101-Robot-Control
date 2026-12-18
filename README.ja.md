@@ -1,7 +1,7 @@
 <p align="center">
   <a href="README.md">English</a> &nbsp; / &nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp; / &nbsp; <strong>日本語</strong>
 </p>
-
+最初のコマンドで QP ワークベンチを開きます。スライダーで目標を設定するか、最大 5 点を番号順に実行します。保存と削除はステージ 11 にも反映されます。MoveJ は 4 方式、MoveL は姿勢拘束の有無を選べます。シミュレーションと実機は速度 QP で追従します。次のコマンドは実機の位置を読み、従来の正弦波をプレビューします。
 ![SO-101 Robot Control — Pinocchio × MuJoCo](assets/readme/so101.png)
 
 <p align="center">
@@ -60,6 +60,7 @@ python scripts/stage3_mujoco_playback_all.py
 | 12 | 位置制御による重力補償と手動誘導 | [CLI](scripts/stage12_gravity_comp.py) |
 | 13 | 関節角から手先の外力を推定する三次元アドミッタンス制御 | [CLI](scripts/stage13_admittance.py) |
 | 14 | 実機のインピーダンス制御 | [XYZ · Joint](scripts/stage14_impedance.py) · [PWM](scripts/stage14_current_pwm.py) |
+| 15 | 実機の速度レベル QP 軌道追従 | [QP](scripts/stage15_qp_velocity.py) |
 
 **ソースコード** · [運動学](src/so101/model/pinocchio_model.py) → [軌道生成](src/so101/planning/) → [動作計画](src/so101/motion/motion_planner.py) → [動力学](src/so101/dynamics/) → [制御器](src/so101/control/)
 
@@ -303,6 +304,17 @@ python scripts/stage14_impedance.py --profile joint --run --seconds 5
 
 静止時に復帰力を増す補助を削除しました。手先の上下方向に 2 mm 以上の反転が 2 秒以内に 4 回あると指令更新を停止します。最後の目標は保持される場合があります。手動で繰り返し押し引きしても作動します。
 
+### ステージ 15 · 実機の速度レベル QP 軌道追従
+
+最初のコマンドで QP ワークベンチを開きます。スライダーで目標を設定するか、最大 5 点を番号順に実行します。保存と削除はステージ 11 にも反映されます。MoveJ は 4 方式、MoveL は姿勢拘束の有無を選べます。シミュレーションと実機は速度 QP で追従します。次のコマンドは実機の位置を読み、従来の正弦波をプレビューします。
+
+```powershell
+python scripts/stage15_qp_velocity.py
+python scripts/stage15_qp_velocity.py --demo
+```
+
+実機では現在位置から再計画し、事前検証後に自動で駆動します。無負荷のアームを支え、経路を空けてください。各軸 ±30 mm の追従範囲は目標とともに移動します。関節速度は設定値と 25°/s の低い方を採用し、関節限界に追加の余裕を設けません。手先の参照軌道は 50 mm/s、目標速度は 60 mm/s が上限です。全体で最長 60 秒です。姿勢拘束は計画に適用し、QP はその関節解を追従します。停止後も最後の指令が保持されます。模擬バスのみで検証済みです。
+
 ### サーボのフィードバック解析
 
 サーボの計測には [LeRobot の収集スクリプト](scripts/stage6_collect_servo_feedback.py)でポートとモータ ID を設定し、実機に合わせて[エンコーダの対応関係](config/hardware_mapping.py)を校正します。[解析スクリプト](scripts/stage6_analyze_hardware_feedback.py)の `CSV_PATH` を指定すると、電流や負荷の値を推定重力トルクと比較できます。実機の制限値はシミュレーション用とは別に確認してください。
@@ -313,7 +325,7 @@ python scripts/stage14_impedance.py --profile joint --run --seconds 5
 pytest tests -q
 ```
 
-[テスト](tests/)は運動学、軌道・動作計画、動力学、重力補償、アドミッタンス、インピーダンス、速度レベル QP、模擬バス上の MoveJ と MoveL を対象としています。2026-12-18 に **178 件すべてが合格** しました。MPC の統合動作は上記のステージ 10 で別途確認しています。
+[テスト](tests/)は運動学、軌道・動作計画、動力学、重力補償、アドミッタンス、インピーダンス、速度レベル QP、模擬バス上の MoveJ と MoveL を対象としています。2026-12-18 に **189 件すべてが合格** しました。MPC の統合動作は上記のステージ 10 で別途確認しています。
 
 ---
 

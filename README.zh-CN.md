@@ -1,7 +1,7 @@
 <p align="center">
   <a href="README.md">English</a> &nbsp; / &nbsp; <strong>简体中文</strong> &nbsp; / &nbsp; <a href="README.ja.md">日本語</a>
 </p>
-
+第一条命令打开 QP 工作台。拖动关节滑块设置目标，或按编号连续执行最多五个点位。保存与清除会同步影响 Stage 11。MoveJ 可选四种规划算法，MoveL 可选姿态约束。仿真和真机均通过速度级 QP 跟踪参考轨迹。第二条命令从真机只读起点，预演原双正弦示例。
 ![SO-101 Robot Control — Pinocchio × MuJoCo](assets/readme/so101.png)
 
 <p align="center">
@@ -60,6 +60,7 @@ python scripts/stage3_mujoco_playback_all.py
 | 12 | 位置环近似重力补偿与手动拖动 | [CLI](scripts/stage12_gravity_comp.py) |
 | 13 | 通过位置反馈估算末端外力，实现三维导纳控制 | [CLI](scripts/stage13_admittance.py) |
 | 14 | 真机阻抗控制 | [XYZ · Joint](scripts/stage14_impedance.py) · [PWM](scripts/stage14_current_pwm.py) |
+| 15 | 真机速度级 QP 轨迹跟踪 | [QP](scripts/stage15_qp_velocity.py) |
 
 **源码导航** · [运动学](src/so101/model/pinocchio_model.py) → [轨迹规划](src/so101/planning/) → [运动规划](src/so101/motion/motion_planner.py) → [动力学](src/so101/dynamics/) → [控制器](src/so101/control/)
 
@@ -303,6 +304,17 @@ python scripts/stage14_impedance.py --profile joint --run --seconds 5
 
 已移除停滞后自动增强回位的逻辑。保持不动不会再触发额外回拉。若末端 Z 轴在 2 秒内出现 4 次至少 2 mm 的反向移动，程序停止发送新目标，舵机仍可能保持最后指令。手动反复推拉也可能触发该保护。
 
+### Stage 15 · 真机速度级 QP 轨迹跟踪
+
+第一条命令打开 QP 工作台。拖动关节滑块设置目标，或按编号连续执行最多五个点位。保存与清除会同步影响 Stage 11。MoveJ 可选四种规划算法，MoveL 可选姿态约束。仿真和真机均通过速度级 QP 跟踪参考轨迹。第二条命令从真机只读起点，预演原双正弦示例。
+
+```powershell
+python scripts/stage15_qp_velocity.py
+python scripts/stage15_qp_velocity.py --demo
+```
+
+真机执行会从实测起点重新规划，预演通过后自动使能。请空载托稳并清空路径。自定义轨迹的各轴 ±30 mm 跟踪窗口随参考点移动，关节速度取配置值与 25°/s 中较低者，关节限位不额外留裕量。末端参考轨迹限速 50 mm/s，期望速度上限 60 mm/s，整段含稳定时间最多 60 秒。姿态约束用于 MoveL 规划，QP 将其关节解作为跟踪目标。停止后可能保持最后指令。目前仅通过模拟总线验证。
+
 ### 舵机反馈分析
 
 采集舵机数据前，先在 [LeRobot 采集脚本](scripts/stage6_collect_servo_feedback.py)中设置串口和电机 ID，按实机标定[编码器映射](config/hardware_mapping.py)。随后在[分析脚本](scripts/stage6_analyze_hardware_feedback.py)中设置 `CSV_PATH`，对照电流、负载读数与模型估计的重力矩。仿真限值仅用于演示，实机参数需单独确认。
@@ -313,7 +325,7 @@ python scripts/stage14_impedance.py --profile joint --run --seconds 5
 pytest tests -q
 ```
 
-[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗、速度级 QP 和模拟总线 MoveJ 与 MoveL。2026-12-18 验证时 **178 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
+[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗、速度级 QP 和模拟总线 MoveJ 与 MoveL。2026-12-18 验证时 **189 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
 
 ---
 

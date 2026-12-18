@@ -35,6 +35,7 @@ def solve_qp(
     upper,
     eps_abs=1e-5,
     eps_rel=1e-5,
+    polishing=True,
 ):
     """
     使用 OSQP 求解标准二次规划：
@@ -155,7 +156,7 @@ def solve_qp(
 
         max_iter=10000,
 
-        polishing=True,
+        polishing=polishing,
 
     )
 
@@ -163,7 +164,8 @@ def solve_qp(
     # 3. 求解
     # ======================================
 
-    result = solver.solve()
+    # Handle unsuccessful statuses below, independently of OSQP's default.
+    result = solver.solve(raise_error=False)
 
     status = str(
         result.info.status

@@ -131,6 +131,97 @@ def test_drag_release_without_creep(actual_k):
     np.testing.assert_allclose(q, settled, atol=1e-6)
 
 
+def test_qp_speed_and_joint_limits(config, monkeypatch):
+    from scripts import stage15_qp_velocity as qp
+    robot = qp.SO101PinocchioModel(qp.CAMERA_URDF_PATH)
+    q = np.zeros(5)
+    config.limits.velocity[:] = np.deg2rad([20, 25, 30, 30, 30])
+    tracker = qp.Tracker(robot, config, q.copy(), robot.upper_limits, q, config.encode(q))
+    np.testing.assert_allclose(np.rad2deg(tracker.vmax), [20, 25, 25, 25, 25])
+    path = qp.MotionReference(robot, q, [(1, np.deg2rad([20, 0, 0, 0, 0]))],
+                              "cubic", config.limits, q, robot.upper_limits)
+    xyz = np.array([tracker.position(p) for p in path.q])
+    speed = np.linalg.norm(np.diff(xyz, axis=0), axis=1) / np.diff(path.t)
+    assert np.max(speed) == pytest.approx(.050)
+    monkeypatch.setattr(qp, "desired_cartesian_trajectory", lambda t, x: (x, np.ones(3)))
+    solve = qp.solve_velocity_qp
+
+    def inspect(**kwargs):
+        assert kwargs["joint_margin"] == 0
+        assert np.linalg.norm(kwargs["desired_velocity"]) == pytest.approx(.060)
+        return solve(**kwargs)
+
+    monkeypatch.setattr(qp, "solve_velocity_qp", inspect)
+    tracker.step(q, 0., qp.PERIOD)
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_qp_serial_loop(config, monkeypatch, active):
+    from scripts import stage15_qp_velocity as qp
+    port = PositionPort()
+    port.enabled = 1
+    port.goals = port.positions.copy()
+    clock = SimpleNamespace(now=0.)
+
+    def tick(dt):
+        clock.now += dt
+        port.positions = port.goals.copy()
+
+    monkeypatch.setattr(qp, "time", SimpleNamespace(perf_counter=lambda: clock.now, sleep=tick))
+    robot = qp.SO101PinocchioModel(qp.CAMERA_URDF_PATH)
+    initial = robot.forward_kinematics(config.decode(np.array(port.positions)))["position"].copy()
+    qp.run(port, config, robot, 10., active)
+    assert bool(port.writes) == active
+    assert all(addr == 42 for addr, _ in port.writes)
+    final = robot.forward_kinematics(config.decode(np.array(port.positions)))["position"]
+    assert np.linalg.norm(final - initial) < .003
+
+
+@pytest.mark.parametrize("method", [
+    "s_curve", "trapezoidal", "cubic", "quintic", "movel_s_curve", "movel_full_pose_s_curve",
+])
+def test_qp_custom_sequence(config, method, monkeypatch):
+    from scripts import stage15_qp_velocity as qp
+    port = PositionPort()
+    port.enabled = 1
+    port.goals = port.positions.copy()
+    clock = SimpleNamespace(now=0.)
+
+    def tick(dt):
+        clock.now += dt
+        port.positions = port.goals.copy()
+
+    monkeypatch.setattr(qp, "time", SimpleNamespace(perf_counter=lambda: clock.now, sleep=tick))
+    robot = qp.SO101PinocchioModel(qp.CAMERA_URDF_PATH)
+    goal = np.deg2rad([3, -2, 2, 1, 3])
+    seen = {}
+    targets = [(2, goal), (5, np.zeros(5))]
+    qp.run(port, config, robot, None, True, motion=(targets, method),
+           feedback=lambda q, fraction, number: seen.update({number: q.copy()}))
+    assert list(seen) == [2, 5]
+    for number, target in targets:
+        x = robot.forward_kinematics(seen[number])["position"].copy()
+        assert np.linalg.norm(x - robot.forward_kinematics(target)["position"]) < .003
+    if method != "movel_s_curve":
+        assert abs(seen[2][4] - goal[4]) < np.deg2rad(.5)
+
+
+@pytest.mark.parametrize("fault", ["limit", "solver"])
+def test_qp_preflight_no_writes(config, monkeypatch, fault):
+    from scripts import stage15_qp_velocity as qp
+    port = PositionPort()
+    robot = qp.SO101PinocchioModel(qp.CAMERA_URDF_PATH)
+    if fault == "limit":
+        port.positions[0] = 1023  # One count below the hardware limit.
+    else:
+        def fail(**kwargs):
+            raise RuntimeError("QP failed")
+        monkeypatch.setattr(qp, "solve_velocity_qp", fail)
+    with pytest.raises((ValueError, RuntimeError), match="限位|QP failed"):
+        qp.run(port, config, robot, 1., True)
+    assert not port.writes
+
+
 class PositionPort:
     def __init__(self):
         self.enabled = 0

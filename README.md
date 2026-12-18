@@ -1,7 +1,7 @@
 <p align="center">
   <strong>English</strong> &nbsp; / &nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp; / &nbsp; <a href="README.ja.md">日本語</a>
 </p>
-
+Open the QP workbench with the first command. Set joint angles or select a sequence of up to five points. Saving and clearing points affects Stage 11 too. Choose MoveJ with one of four time laws, or MoveL with optional orientation planning. Both simulation and hardware track the reference through velocity QP. The second command previews the original sine demo from a hardware reading.
 ![SO-101 Robot Control — Pinocchio × MuJoCo](assets/readme/so101.png)
 
 <p align="center">
@@ -60,6 +60,7 @@ Each MuJoCo script selects its [scene](#scenes) automatically. Run the scripts f
 | 12 | Position-loop gravity assistance and hand guiding | [CLI](scripts/stage12_gravity_comp.py) |
 | 13 | Sensorless 3D admittance from joint feedback | [CLI](scripts/stage13_admittance.py) |
 | 14 | Hardware impedance control | [XYZ · Joint](scripts/stage14_impedance.py) · [PWM](scripts/stage14_current_pwm.py) |
+| 15 | Hardware velocity QP | [QP](scripts/stage15_qp_velocity.py) |
 
 **Source map** · [Kinematics](src/so101/model/pinocchio_model.py) → [Trajectory profiles](src/so101/planning/) → [Motion planner](src/so101/motion/motion_planner.py) → [Dynamics](src/so101/dynamics/) → [Controllers](src/so101/control/)
 
@@ -303,6 +304,17 @@ Stage 8 supplies spring, damping and nullspace posture terms. Defaults are `--st
 
 Holding still no longer triggers extra return assistance. Four vertical reversals of at least 2 mm each within two seconds stop further commands. Servos may continue holding the last target. Repeated manual pushes can also trigger this guard.
 
+### Stage 15 · Hardware velocity QP
+
+The first command opens the QP workbench. Set joint angles or play up to five saved points in order. Saving or clearing points affects Stage 11 too. Choose MoveJ with four time laws or MoveL with optional orientation planning. Simulation and hardware both track the planned reference through velocity QP. The second command reads the hardware starting pose and previews the original sine demo.
+
+```powershell
+python scripts/stage15_qp_velocity.py
+python scripts/stage15_qp_velocity.py --demo
+```
+
+Hardware execution replans from feedback and automatically enables position control after preflight. Support the unloaded arm and keep the path clear. The custom ±30 mm per-axis tracking window follows the reference. Joint speed is capped at 25°/s or the configured limit, whichever is lower. No extra joint margin is applied. Reference and desired Cartesian speeds are capped at 50 and 60 mm/s respectively. Sequences last up to 60 s. Stop leaves the last target active. Orientation is a planning constraint and a tracking objective. Tested with a simulated bus only.
+
 ### Servo feedback analysis
 
 For servo measurements, configure the port and motor IDs in the [LeRobot collector](scripts/stage6_collect_servo_feedback.py). Calibrate the [encoder mapping](config/hardware_mapping.py) for your arm, then set `CSV_PATH` in the [analysis script](scripts/stage6_analyze_hardware_feedback.py) to compare current and load readings with estimated gravity torque. Use hardware-specific limits for physical experiments.
@@ -313,7 +325,7 @@ For servo measurements, configure the port and motor IDs in the [LeRobot collect
 pytest tests -q
 ```
 
-The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP and MoveJ and MoveL on a simulated bus. **178 tests passed** on 2026-12-18. The Stage 10 run above checks the MPC integration separately.
+The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP and MoveJ and MoveL on a simulated bus. **189 tests passed** on 2026-12-18. The Stage 10 run above checks the MPC integration separately.
 
 ---
 
