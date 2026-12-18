@@ -61,6 +61,7 @@ python scripts/stage3_mujoco_playback_all.py
 | 13 | 通过位置反馈估算末端外力，实现三维导纳控制 | [CLI](scripts/stage13_admittance.py) |
 | 14 | 真机阻抗控制 | [XYZ · Joint](scripts/stage14_impedance.py) · [PWM](scripts/stage14_current_pwm.py) |
 | 15 | 真机速度级 QP 轨迹跟踪 | [QP](scripts/stage15_qp_velocity.py) |
+| 16 | 真机线性 MPC 轨迹跟踪 | [MPC](scripts/stage16_linear_mpc.py) |
 
 **源码导航** · [运动学](src/so101/model/pinocchio_model.py) → [轨迹规划](src/so101/planning/) → [运动规划](src/so101/motion/motion_planner.py) → [动力学](src/so101/dynamics/) → [控制器](src/so101/control/)
 
@@ -315,6 +316,16 @@ python scripts/stage15_qp_velocity.py --demo
 
 真机执行会从实测起点重新规划，预演通过后自动使能。请空载托稳并清空路径。自定义轨迹的各轴 ±30 mm 跟踪窗口随参考点移动，关节速度取配置值与 25°/s 中较低者，关节限位不额外留裕量。末端参考轨迹限速 50 mm/s，期望速度上限 60 mm/s，整段含稳定时间最多 60 秒。姿态约束用于 MoveL 规划，QP 将其关节解作为跟踪目标。停止后可能保持最后指令。目前仅通过模拟总线验证。
 
+### Stage 16 · 真机线性 MPC 轨迹跟踪
+
+```powershell
+python scripts/stage16_linear_mpc.py
+```
+
+选择 MoveJ 或 MoveL，设置目标后先点击 **MPC 仿真**。五个点位与 Stage 11、15 共享。MPC 跟踪规划后的关节轨迹，MoveL 使用逆解生成的关节序列。沿用 Stage 10 的线性速度模型，每步 20 ms，向前预测 20 步，仅执行第一步。每次有效反馈推进一步，串口延迟可能延长实际运行时间。
+
+使用带相机模型和 `config/local/movej.json`。关节速度取配置值与 25°/s 中较小者，末端参考轨迹限速 50 mm/s。保留各轴 ±30 mm 末端跟踪窗口、5° 关节跟踪误差和 40 ms 周期超时检查。点击 **MPC 真机执行** 会从实测位置重新规划，预演通过后自动使能并运动。请空载托稳、清空路径并准备独立断电手段。停止后可能保持最后位置指令。目前仅通过模拟总线验证。
+
 ### 舵机反馈分析
 
 采集舵机数据前，先在 [LeRobot 采集脚本](scripts/stage6_collect_servo_feedback.py)中设置串口和电机 ID，按实机标定[编码器映射](config/hardware_mapping.py)。随后在[分析脚本](scripts/stage6_analyze_hardware_feedback.py)中设置 `CSV_PATH`，对照电流、负载读数与模型估计的重力矩。仿真限值仅用于演示，实机参数需单独确认。
@@ -325,7 +336,7 @@ python scripts/stage15_qp_velocity.py --demo
 pytest tests -q
 ```
 
-[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗、速度级 QP 和模拟总线 MoveJ 与 MoveL。2026-12-18 验证时 **189 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
+[测试集](tests/)覆盖运动学、规划、动力学、重力补偿、导纳、阻抗、速度级 QP、线性 MPC 和模拟总线 MoveJ 与 MoveL。2026-12-18 验证时 **199 项测试全部通过**。MPC 集成通过上面的阶段 10 仿真单独验证。
 
 ---
 

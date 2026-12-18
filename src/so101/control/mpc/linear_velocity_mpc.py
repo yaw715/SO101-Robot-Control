@@ -250,7 +250,7 @@ class LinearVelocityMPC:
         ]
 
         Q_bar = sparse.block_diag(
-            Q_blocks,
+            [sparse.csc_matrix(block) for block in Q_blocks],
             format="csc"
         )
 
@@ -282,10 +282,12 @@ class LinearVelocityMPC:
         # 5. 构造 Hessian
         # ==========================================
 
+        self._gt_q = self.G.T @ Q_bar
+        self._r_bar = R_bar
+        self._dt_s = self.D.T @ S_bar
         P = (
 
-            self.G.T
-            @ Q_bar
+            self._gt_q
             @ self.G
 
             +
@@ -294,8 +296,7 @@ class LinearVelocityMPC:
 
             +
 
-            self.D.T
-            @ S_bar
+            self._dt_s
             @ self.D
 
         )
@@ -448,6 +449,8 @@ class LinearVelocityMPC:
 
         qdot_previous,
 
+        *,
+        command_position=None,
     ):
 
         start_time = time.perf_counter()
@@ -531,64 +534,10 @@ class LinearVelocityMPC:
         # 4. 构造 QP 线性项
         # ==========================================
 
-        # 这里使用稠密矩阵计算目标函数向量，
-        # 对当前 SO101 的规模已经足够。
-
-        Q_bar = sparse.block_diag(
-
-            [
-
-                self.Q
-
-                for _ in range(N - 1)
-
-            ] + [
-
-                self.Qf
-
-            ],
-
-            format="csc"
-
-        )
-
-        R_bar = sparse.kron(
-
-            sparse.eye(N),
-
-            sparse.csc_matrix(self.R),
-
-            format="csc"
-
-        )
-
-        S_bar = sparse.kron(
-
-            sparse.eye(N),
-
-            sparse.csc_matrix(self.S),
-
-            format="csc"
-
-        )
-
         linear = (
-
-            self.G.T
-            @ Q_bar
-            @ (q_bar - q_ref_vector)
-
-            -
-
-            R_bar
-            @ qdot_ref_vector
-
-            -
-
-            self.D.T
-            @ S_bar
-            @ b
-
+            self._gt_q @ (q_bar - q_ref_vector)
+            - self._r_bar @ qdot_ref_vector
+            - self._dt_s @ b
         )
 
         linear = np.asarray(
@@ -617,6 +566,17 @@ class LinearVelocityMPC:
             self.q_max - self.joint_margin,
             N
         ) - q_bar
+
+        # 真机位置模式下，同一速度增量同时作用于预测位置和上次持位指令。
+        if command_position is not None:
+            command = np.asarray(command_position, dtype=float).reshape(n)
+            if (not np.isfinite(command).all() or np.any(command < self.q_min)
+                    or np.any(command > self.q_max)):
+                raise ValueError("MPC 位置指令无效或越界")
+            position_lower = np.maximum(position_lower, np.tile(
+                self.q_min + self.joint_margin - command, N))
+            position_upper = np.minimum(position_upper, np.tile(
+                self.q_max - self.joint_margin - command, N))
 
         # ==========================================
         # 7. 加速度约束
@@ -712,7 +672,7 @@ class LinearVelocityMPC:
         # 11. 求解
         # ==========================================
 
-        result = self.solver.solve()
+        result = self.solver.solve(raise_error=False)
 
         status = str(
             result.info.status

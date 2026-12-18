@@ -17,12 +17,14 @@ from scripts.stage15_qp_velocity import (
 )
 
 
-class QPWorkbench(MotionWorkbench):
+class TrackingWorkbench(MotionWorkbench):
+    """Shared point editor and worker lifecycle for feedback controllers."""
+
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("SO-101   /   Stage 15   ·   Velocity QP")
+        self.setWindowTitle(self.title)
         self.planner = SO101MotionPlanner(SO101PinocchioModel(CAMERA_URDF_PATH))
-        self.mode.setText("QP 就绪")
+        self.mode.setText(f"{self.tracker_type.label} 就绪")
         self.status.setText("选择 MoveJ 或 MoveL 生成期望轨迹。与 Stage 11 共享五个点位，覆盖或清除同步生效。")
         if self.config:
             self.hint.setText("真机从实测角度重新规划，预演通过后自动使能并执行。停止后保持最后目标。")
@@ -31,8 +33,8 @@ class QPWorkbench(MotionWorkbench):
 
     def update_execution_labels(self):
         prefix = "连续 " if self.sequence.isChecked() else ""
-        self.sim.setText(prefix + "QP 仿真")
-        self.real.setText(prefix + "QP 真机执行")
+        self.sim.setText(prefix + f"{self.tracker_type.label} 仿真")
+        self.real.setText(prefix + f"{self.tracker_type.label} 真机执行")
 
     def simulate(self):
         if self.worker is not None:
@@ -56,7 +58,7 @@ class QPWorkbench(MotionWorkbench):
             limits = self.config.limits if self.config else DEMO_LIMITS
             lower, upper = robot.lower_limits, robot.upper_limits
             path = MotionReference(robot, start, targets, method, limits, lower, upper, check_stop)
-            tracker = Tracker(robot, None, lower, upper, start, None, limits=limits)
+            tracker = self.tracker_type(robot, None, lower, upper, start, None, limits=limits)
             q = start
             begin = time.monotonic()
             for t in np.arange(0, path.duration, PERIOD):
@@ -86,38 +88,43 @@ class QPWorkbench(MotionWorkbench):
                 bus.reset_input_buffer()
                 describe_servos(bus, self.config)
                 message = run(bus, self.config, robot, None, True, motion=(targets, method),
-                              cancel=self.cancel, feedback=feedback)
+                              cancel=self.cancel, feedback=feedback, tracker_type=self.tracker_type)
         except Exception as exc:
-            message = f"QP 中止 · {exc}"
+            message = f"{self.tracker_type.label} 中止 · {exc}"
         self.events.put(("finish", message))
 
     def handle_event(self, kind, value):
         if kind == "simulation":
             q, t, duration, error, number = value
             self.view.pose(q, trace=True)
-            self.mode.setText(f"QP 仿真 → 点位 {number}" if number else "QP 仿真")
+            self.mode.setText(f"{self.tracker_type.label} 仿真 → 点位 {number}" if number else f"{self.tracker_type.label} 仿真")
             self.status.setText(f"{t:.2f} / {duration:.2f} s    ·    XYZ 跟踪误差 {error:.2f} mm")
             self.progress.setValue(round(100 * t / duration))
         elif kind == "sim_done":
             super().handle_event("finish", value)
-            self.mode.setText("QP 就绪")
+            self.mode.setText(f"{self.tracker_type.label} 就绪")
             if value.startswith("仿真完成"):
                 self.progress.setValue(100)
         elif kind == "planning":
             self.view.trail.clear()
             self.mode.setText("真机预演")
-            self.status.setText("正在检查完整 QP 轨迹，预演通过后自动执行。")
+            self.status.setText(f"正在检查完整 {self.tracker_type.label} 轨迹，预演通过后自动执行。")
         elif kind == "segment":
-            self.mode.setText(f"QP 真机 → 点位 {value}" if value else "QP 真机执行")
+            self.mode.setText(f"{self.tracker_type.label} 真机 → 点位 {value}" if value else f"{self.tracker_type.label} 真机执行")
         else:
             if kind == "pose":
                 self.status.setText("显示实测反馈，停止后保持最后目标。")
             super().handle_event(kind, value)
 
 
-def launch():
+class QPWorkbench(TrackingWorkbench):
+    title = "SO-101   /   Stage 15   ·   Velocity QP"
+    tracker_type = Tracker
+
+
+def launch(window_type=QPWorkbench):
     app = QApplication.instance() or QApplication(sys.argv)
-    window = QPWorkbench()
+    window = window_type()
     window.show()
     return app.exec()
 

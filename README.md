@@ -61,6 +61,7 @@ Each MuJoCo script selects its [scene](#scenes) automatically. Run the scripts f
 | 13 | Sensorless 3D admittance from joint feedback | [CLI](scripts/stage13_admittance.py) |
 | 14 | Hardware impedance control | [XYZ · Joint](scripts/stage14_impedance.py) · [PWM](scripts/stage14_current_pwm.py) |
 | 15 | Hardware velocity QP | [QP](scripts/stage15_qp_velocity.py) |
+| 16 | Hardware linear MPC | [MPC](scripts/stage16_linear_mpc.py) |
 
 **Source map** · [Kinematics](src/so101/model/pinocchio_model.py) → [Trajectory profiles](src/so101/planning/) → [Motion planner](src/so101/motion/motion_planner.py) → [Dynamics](src/so101/dynamics/) → [Controllers](src/so101/control/)
 
@@ -315,6 +316,16 @@ python scripts/stage15_qp_velocity.py --demo
 
 Hardware execution replans from feedback and automatically enables position control after preflight. Support the unloaded arm and keep the path clear. The custom ±30 mm per-axis tracking window follows the reference. Joint speed is capped at 25°/s or the configured limit, whichever is lower. No extra joint margin is applied. Reference and desired Cartesian speeds are capped at 50 and 60 mm/s respectively. Sequences last up to 60 s. Stop leaves the last target active. Orientation is a planning constraint and a tracking objective. Tested with a simulated bus only.
 
+### Stage 16 · Hardware linear MPC
+
+```powershell
+python scripts/stage16_linear_mpc.py
+```
+
+Use the Stage 15 point editor to choose MoveJ or MoveL, then run **MPC simulation**. The five saved points are shared with Stages 11 and 15. Stage 16 tracks the planned joint path, including the IK solution for MoveL. Stage 10’s velocity MPC looks 20 steps ahead at 20 ms per step and applies only the first increment. Each accepted feedback sample advances one step, so serial latency can extend execution.
+
+The camera model and `config/local/movej.json` supply kinematics and calibration. Joint speed is limited to the lower of 25°/s and the configured value. Reference speed is capped at 50 mm/s. The controller checks a ±30 mm tracking window on each Cartesian axis, a 5° joint following limit and a 40 ms cycle timeout. Hardware execution replans from measured angles and **enables motion automatically after preflight**. Support the unloaded arm, clear the path and keep an independent power cutoff available. Stopping can leave the last position target active. Verified with a simulated bus only.
+
 ### Servo feedback analysis
 
 For servo measurements, configure the port and motor IDs in the [LeRobot collector](scripts/stage6_collect_servo_feedback.py). Calibrate the [encoder mapping](config/hardware_mapping.py) for your arm, then set `CSV_PATH` in the [analysis script](scripts/stage6_analyze_hardware_feedback.py) to compare current and load readings with estimated gravity torque. Use hardware-specific limits for physical experiments.
@@ -325,7 +336,7 @@ For servo measurements, configure the port and motor IDs in the [LeRobot collect
 pytest tests -q
 ```
 
-The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP and MoveJ and MoveL on a simulated bus. **189 tests passed** on 2026-12-18. The Stage 10 run above checks the MPC integration separately.
+The [test suite](tests/) covers kinematics, planning, dynamics, gravity compensation, admittance, impedance, velocity QP, linear MPC and MoveJ and MoveL on a simulated bus. **199 tests passed** on 2026-12-18. The Stage 10 run above checks the MPC integration separately.
 
 ---
 

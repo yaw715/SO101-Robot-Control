@@ -78,7 +78,7 @@ class MotionReference:
         return self.q[i-1] + (t - self.t[i-1]) * v, v
 
 
-class Tracker:
+class MotionTracker:
     def __init__(self, robot, config, lower, upper, q, expected, *, limits=None):
         self.robot, self.config = robot, config
         self.lower, self.upper = lower, upper
@@ -97,6 +97,11 @@ class Tracker:
 
     def position(self, q):
         return self.robot.forward_kinematics(q)["position"].copy()
+
+
+class Tracker(MotionTracker):
+    label = "QP"
+    fixed_step = False
 
     def step(self, q, t, dt, path=None):
         x = self.position(q)
@@ -139,7 +144,8 @@ class Tracker:
         return raw, np.linalg.norm(ref - x) * 1000, sigma
 
 
-def run(port, config, robot, seconds, active, *, motion=None, cancel=None, feedback=None):
+def run(port, config, robot, seconds, active, *, motion=None, cancel=None, feedback=None,
+        tracker_type=Tracker):
     def check_stop():
         if cancel is not None and cancel.is_set():
             raise RuntimeError("已停止发送，舵机可能仍保持最后目标")
@@ -151,7 +157,7 @@ def run(port, config, robot, seconds, active, *, motion=None, cancel=None, feedb
         targets, method = motion
         path = MotionReference(robot, q0, targets, method, config.limits, lower, upper, check_stop)
         seconds = path.duration
-    preview = Tracker(robot, config, lower, upper, q0, expected)
+    preview = tracker_type(robot, config, lower, upper, q0, expected)
     q = q0
     peak, minimum = 0., np.inf
     for t in np.arange(0, seconds, PERIOD):
@@ -171,7 +177,7 @@ def run(port, config, robot, seconds, active, *, motion=None, cancel=None, feedb
             or not np.array_equal(goals, expected) or np.max(abs(q - q0)) > np.deg2rad(.3)
             or [s.enabled for s in states] != [s.enabled for s in after]):
         raise RuntimeError("预演期间起点、限位或使能状态变化")
-    tracker = Tracker(robot, config, lower, upper, q, expected)
+    tracker = tracker_type(robot, config, lower, upper, q, expected)
     check_stop()
     enable_at_rest(port, config, lower, upper, q, after, expected)
     start = last = time.perf_counter()
@@ -184,14 +190,16 @@ def run(port, config, robot, seconds, active, *, motion=None, cancel=None, feedb
         now = time.perf_counter()
         if now - last > .04:
             raise RuntimeError("反馈周期超过 40 ms")
+        # Fixed-step controllers advance one model interval per accepted sample.
+        elapsed = count * PERIOD if tracker.fixed_step else now - start
         if feedback:
-            feedback(q, min(1., (now - start) / seconds), path.segment(now - start) if path else None)
-        if now - start >= seconds:
+            feedback(q, min(1., elapsed / seconds), path.segment(elapsed) if path else None)
+        if elapsed >= seconds:
             break
-        raw, error, _ = tracker.step(q, now - start, now - last, path)
+        raw, error, _ = tracker.step(q, elapsed, PERIOD if tracker.fixed_step else now - last, path)
         check_stop()
         if time.perf_counter() - last > .04:
-            raise RuntimeError("QP 指令过期")
+            raise RuntimeError(f"{tracker.label} 指令过期")
         if not np.array_equal(raw, expected):
             write_goals(port, config.ids, raw)
             expected = raw
@@ -201,7 +209,7 @@ def run(port, config, robot, seconds, active, *, motion=None, cancel=None, feedb
     print(f"完成 {count} 帧，实测最大跟踪误差 {peak:.2f} mm，保持最后目标。")
     if path is not None:
         error = np.linalg.norm(tracker.position(q) - tracker.position(path.q[-1])) * 1000
-        return f"QP 结束 · 末端偏差 {error:.2f} mm · 峰值 {peak:.2f} mm · 保持最后目标"
+        return f"{tracker.label} 结束 · 末端偏差 {error:.2f} mm · 峰值 {peak:.2f} mm · 保持最后目标"
 
 
 def main(argv=None):

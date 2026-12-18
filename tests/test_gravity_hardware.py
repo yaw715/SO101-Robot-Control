@@ -180,8 +180,10 @@ def test_qp_serial_loop(config, monkeypatch, active):
 @pytest.mark.parametrize("method", [
     "s_curve", "trapezoidal", "cubic", "quintic", "movel_s_curve", "movel_full_pose_s_curve",
 ])
-def test_qp_custom_sequence(config, method, monkeypatch):
+@pytest.mark.parametrize("controller", ["qp", "mpc"])
+def test_custom_sequence(config, method, monkeypatch, controller):
     from scripts import stage15_qp_velocity as qp
+    from scripts.stage16_linear_mpc import MPCTracker
     port = PositionPort()
     port.enabled = 1
     port.goals = port.positions.copy()
@@ -197,6 +199,7 @@ def test_qp_custom_sequence(config, method, monkeypatch):
     seen = {}
     targets = [(2, goal), (5, np.zeros(5))]
     qp.run(port, config, robot, None, True, motion=(targets, method),
+           tracker_type=MPCTracker if controller == "mpc" else qp.Tracker,
            feedback=lambda q, fraction, number: seen.update({number: q.copy()}))
     assert list(seen) == [2, 5]
     for number, target in targets:
@@ -204,6 +207,48 @@ def test_qp_custom_sequence(config, method, monkeypatch):
         assert np.linalg.norm(x - robot.forward_kinematics(target)["position"]) < .003
     if method != "movel_s_curve":
         assert abs(seen[2][4] - goal[4]) < np.deg2rad(.5)
+
+
+def test_mpc_preview_holds_final_pose_and_respects_command_limit(config):
+    from scripts import stage15_qp_velocity as qp
+    from scripts.stage16_linear_mpc import MPCTracker, HORIZON
+    robot = qp.SO101PinocchioModel(qp.CAMERA_URDF_PATH)
+    tracker = MPCTracker(robot, None, -np.ones(5), np.ones(5), np.zeros(5), None,
+                         limits=config.limits)
+    path = SimpleNamespace(t=np.array([0., .04]), q=np.array([np.zeros(5), np.full(5, .01)]))
+    poses, rates = tracker.horizon(path, 0.)
+    assert poses.shape == (HORIZON + 1, 5)
+    np.testing.assert_allclose(poses[2:], .01)
+    np.testing.assert_allclose(rates[2:], 0.)
+    result = tracker.mpc.solve(np.zeros(5), poses[1:], rates, np.zeros(5),
+                               command_position=np.ones(5))
+    assert np.max(result.predicted_q) < 1e-4
+
+
+@pytest.mark.parametrize("fault", ["cancel", "solver", "timeout"])
+def test_mpc_stop(config, monkeypatch, fault):
+    from threading import Event
+    from scripts import stage15_qp_velocity as qp
+    from scripts.stage16_linear_mpc import MPCTracker
+    robot = qp.SO101PinocchioModel(qp.CAMERA_URDF_PATH)
+    port = PositionPort()
+    port.enabled = 1
+    port.goals = port.positions.copy()
+    stop = Event()
+    if fault == "cancel":
+        stop.set()
+    elif fault == "solver":
+        def fail(*args):
+            raise RuntimeError("MPC failed")
+        monkeypatch.setattr(MPCTracker, "step", fail)
+    else:
+        clock = SimpleNamespace(now=0.)
+        monkeypatch.setattr(qp, "time", SimpleNamespace(
+            perf_counter=lambda: clock.now, sleep=lambda _: setattr(clock, "now", .05)))
+    with pytest.raises(RuntimeError, match="已停止|MPC failed|反馈周期"):
+        qp.run(port, config, robot, None, True, cancel=stop, tracker_type=MPCTracker,
+               motion=([(1, np.deg2rad([3, 0, 0, 0, 0]))], "quintic"))
+    assert not port.writes
 
 
 @pytest.mark.parametrize("fault", ["limit", "solver"])
