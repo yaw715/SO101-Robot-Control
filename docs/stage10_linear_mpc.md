@@ -8,6 +8,47 @@
 
 线性速度 MPC 使用 $q_{k+1}=q_k+\Delta t\,v_k$。在窗口内优化一串五维速度，代价包含位置误差、参考速度误差和速度变化。末步位置权重更大。施加关节位置、速度和加速度约束后，只执行第一步，下一帧根据反馈重算。这里的预测模型是运动学积分器，MuJoCo 负责模拟实际执行。
 
+## 手工组装两步预测
+
+单轴、周期 $h$，令 $U=[v_0,v_1]^T$。位置是速度的累加，速度变化是相邻差分。第二步的位置同时依赖两个决策变量。
+
+$$
+\begin{aligned}
+X&=\begin{bmatrix}q_1\\q_2\end{bmatrix}
+=\begin{bmatrix}q_0\\q_0\end{bmatrix}
++h\begin{bmatrix}1&0\\1&1\end{bmatrix}U,\\
+\Delta U&=\begin{bmatrix}1&0\\-1&1\end{bmatrix}U-
+\begin{bmatrix}v_{prev}\\0\end{bmatrix}.
+\end{aligned}
+$$
+
+取 $q_0=0.1$ rad、$v_{prev}=0.1$ rad/s、$U=[0.12,0.13]^T$ rad/s、$h=0.02$ s。预测位置为 0.1024、0.1050 rad，加速度为 1、0.5 rad/s²。若忘记第一行的历史速度，首步加速度会误算成 6 rad/s²。
+
+## 五轴与 N 步的紧凑写法
+
+将上面的每个标量换成它乘 $I_5$，按时间堆叠。累加矩阵 $G=h\,\mathrm{tril}(\mathbf 1_{N\times N})\otimes I_5$，差分矩阵 $D$ 的主对角块是 $I_5$、次对角块是 $-I_5$。记 $X_0=\mathbf1_N\otimes q_0$、$b=[v_{prev}^T,0,\ldots,0]^T$，则 $X=X_0+GU$、$\Delta U=DU-b$。
+
+$$
+\mathcal J=\|X-X_r\|_{\bar Q}^2+\|U-U_r\|_{\bar R}^2+\|DU-b\|_{\bar S}^2.
+$$
+
+$\bar Q$ 按步排入位置权重，最后一块用 $Q_f$。$\bar R$ 约束速度跟踪误差，$\bar S$ 惩罚速度突变。与 [第 09 讲](stage09_velocity_qp.md) 一样展开 $\mathcal J/2$ 得
+
+$$
+\begin{aligned}
+P&=G^T\bar QG+\bar R+D^T\bar SD,\\
+c&=G^T\bar Q(X_0-X_r)-\bar R U_r-D^T\bar S b.
+\end{aligned}
+$$
+
+把 $I,G,D$ 纵向堆叠分别限制速度、相对起点的位移、速度差。位置上下界要减 $X_0$，速度差上下界要加 $b$。固定步长和权重时，矩阵结构不变，可仅更新线性项与上下界并利用上次的解热启动。20 步对应 100 个变量，三个约束块共 300 行。
+
+## 预见未来会怎样改变第一步
+
+运行 `python docs/motion_lab.py optimization`。实验让 J1 的参考增量为 $0.02(1-\cos(4t))$ rad，保持首段参考完全相同。预测 1、5、20 步时，首个命令约为 0.00126、0.00498、0.00434 rad/s。增加时域既引入后续参考，也改变末端权重的位置，首步速度未必单调变化。
+
+**验证顺序**　先对输出速度逐帧累加，检查与 `predicted_q` 一致。再用下一帧反馈减去一步预测，测量积分模型的误差。前者检验矩阵实现，后者检验模型能否描述执行器。提高终端权重会强调窗口末端的精度，单凭这一项无法保证闭环稳定或下一帧仍有可行解。
+
 ## 复现并比较
 
 ```powershell

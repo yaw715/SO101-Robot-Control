@@ -1,6 +1,8 @@
 <p align="center"><strong>English</strong> &nbsp; / &nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp; / &nbsp; <a href="README.ja.md">日本語</a></p>
 
-![SO-101 Robot Control · Pinocchio × MuJoCo](assets/readme/so101.png)
+# SO-101 Robot Arm Motion Control
+
+![SO-101 Robot Arm Motion Control · Pinocchio × MuJoCo](assets/readme/so101.png)
 
 <p align="center">
   <a href="#start">Quick start</a> &nbsp; · &nbsp;
@@ -8,8 +10,6 @@
   <a href="docs/README.md">Lab manual</a> &nbsp; · &nbsp;
   <a href="docs/hardware.md">Hardware setup</a>
 </p>
-
-# Learn robot control with one five-axis arm
 
 What changes when a simulated torque becomes a servo position command? **SO-101 Robot Control** follows that question through 17 Python labs. Build a model in Pinocchio, watch it move in MuJoCo, then compare the same control ideas on STS3215 servos. The first ten labs run without hardware.
 

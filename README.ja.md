@@ -1,6 +1,8 @@
 <p align="center"><a href="README.md">English</a> &nbsp; / &nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp; / &nbsp; <strong>日本語</strong></p>
 
-![SO-101 Robot Control · Pinocchio × MuJoCo](assets/readme/so101.png)
+# SO-101 ロボットアームの運動制御
+
+![SO-101 ロボットアームの運動制御 · Pinocchio × MuJoCo](assets/readme/so101.png)
 
 <p align="center">
   <a href="#start">クイックスタート</a> &nbsp; · &nbsp;
@@ -8,8 +10,6 @@
   <a href="docs/README.md">実験ノート</a> &nbsp; · &nbsp;
   <a href="docs/hardware.md">実機の準備</a>
 </p>
-
-# 5 軸アームで学ぶロボット制御
 
 同じ目標点でも MoveJ と MoveL の軌跡はなぜ違うのでしょうか。手を離したとき、その場に止まる動作と元の位置に戻る動作はどう作り分けるのでしょうか。**SO-101 Robot Control** は、Pinocchio によるモデル化、MuJoCo での検証、STS3215 を使った実機制御を 17 の Python 実験で学べる教材です。最初の 10 章は実機なしで実行できます。
 

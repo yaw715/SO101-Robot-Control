@@ -37,6 +37,38 @@ python scripts/stage11_motion_workbench.py
 
 **练习**　保存两个目标。先用 S 曲线 MoveJ 连续仿真，再切换 MoveL。比较相邻两点间的青色轨迹。若仅约束 XYZ，终点关节角与保存值不完全一致是可能的。
 
+## 标定误差如何传到末端
+
+设零位计数为 $c_0$，该处的模型角为 $q_0$，方向 $s=\pm1$，每格 $r=2\pi/4096$ rad。在同一连续计数区间内，读写两条路径互逆。
+
+$$
+q_m=q_0+s(c-c_0)r,\qquad
+c_d=\mathrm{round}\left(c_0+s\frac{q_d-q_0}{r}\right).
+$$
+
+以 $c_0=2048,q_0=0,s=-1$ 为例，目标 $10^\circ$ 对应 1934 格，解码得到 $10.01953^\circ$。若方向反了，误差会随运动幅度增长。若零位错了 5 格，则该轴各处都会偏约 $0.439^\circ$。这里假定计数未跨单圈边界，实际配置还要检查原始计数范围。
+
+将量化误差 $\delta q$ 送入前向运动学的一阶展开，可得
+
+$$
+\|\delta x\|_2\lesssim \sigma_{max}(J_v)\|\delta q\|_2
+\le \sigma_{max}(J_v)\sqrt5\,r/2.
+$$
+
+基础模型零位 $\sigma_{max}\approx0.470$ m/rad，五轴同时按最坏半格估算约 0.81 mm。这是局部线性化下的保守估计，仅计入指令取整。若偏差有明显方向性，检查零位、工具长度和结构挠曲。用同一套错误标定做正逆转换也可能自洽，需要独立观察实体位置。
+
+## 一步轨迹在总线上是什么样
+
+以 20 ms 采样为例，25°/s 对应每帧 0.5°，约 5.69 格。即使匀速，计数增量也会在整数间变化。若直接用相邻反馈差分，一格对应 4.39°/s，二阶差分的一格对应约 220°/s²。观察速度或加速度尖峰前，先画原始计数与实际时间戳。
+
+将目标与反馈之差分解为
+
+$$
+q_d-q_m=(q_d-q_{sent})+(q_{sent}-q_m).
+$$
+
+第一项查取整和发送时刻，第二项查舵机跟随。运动中的延迟 $L$ 会引入约 $\dot q_d L$ 的误差，例如 25°/s 下滞后 80 ms 可产生 2°。停止足够久后仍保留的误差更可能来自负载、回差或位置环静差。连续执行时要分别记录途中最大偏差、终点静差与等待时间。
+
 ## 源码入口
 
 [`stage11_motion_workbench.py`](../scripts/stage11_motion_workbench.py) · [`movej.py`](../src/so101/hardware/movej.py) · [`encoder_mapping.py`](../src/so101/hardware/encoder_mapping.py) · [`movej.example.json`](../config/movej.example.json)

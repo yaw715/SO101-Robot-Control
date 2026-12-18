@@ -1,6 +1,8 @@
 <p align="center"><a href="README.md">English</a> &nbsp; / &nbsp; <strong>简体中文</strong> &nbsp; / &nbsp; <a href="README.ja.md">日本語</a></p>
 
-![SO-101 Robot Control · Pinocchio × MuJoCo](assets/readme/so101.png)
+# SO-101 机械臂运动控制
+
+![SO-101 机械臂运动控制 · Pinocchio × MuJoCo](assets/readme/so101.png)
 
 <p align="center">
   <a href="#start">快速开始</a> &nbsp; · &nbsp;
@@ -8,8 +10,6 @@
   <a href="docs/README.md">实验手册</a> &nbsp; · &nbsp;
   <a href="docs/hardware.md">真机标定</a>
 </p>
-
-# 用一台五轴机械臂，学懂从运动学到预测控制
 
 同样的两个点，为什么 MoveJ 和 MoveL 走出的轨迹不同？轻推机械臂，怎样让它松手停留，或者自动回正？**SO-101 Robot Control** 把这些问题拆成 17 个 Python 实验。用 Pinocchio 建模，在 MuJoCo 中观察运动，再把控制器接到 STS3215 舵机。前十讲无需真机。
 
